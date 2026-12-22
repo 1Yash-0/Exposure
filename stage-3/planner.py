@@ -101,7 +101,10 @@ def preserves_requirements(deployment_id, changed_key, target_version):
             required_key = package_key(requirement['package'], eco)
             if required_key == changed_key and not ranges_match(
                     target_version, [requirement['range']], eco):
-                return False
+                if find_compatible_dependent_upgrade(
+                        deployment_id, source_key, source_version, changed_key,
+                        target_version) is None:
+                    return False
     return True
 
 
@@ -126,7 +129,7 @@ def apply_option(candidates, chosen, selected_pairs):
 def upgrade_plan(day, slots, policy):
     candidates = collect_candidates(day)
     if policy == 'baseline':
-        return enforce_requirements(baseline_plan(candidates, slots))
+        return enforce_requirements(baseline_plan(candidates, slots), slots)
     chosen_upgrades = []
     selected_pairs = set()
     used_slots = set()
@@ -138,11 +141,11 @@ def upgrade_plan(day, slots, policy):
         slot, upgrades = apply_option(candidates, chosen, selected_pairs)
         chosen_upgrades.extend(upgrades)
         used_slots.add(slot)
-    return enforce_requirements(chosen_upgrades)
+    return enforce_requirements(chosen_upgrades, slots)
 
 
-def enforce_requirements(upgrades):
-    """Drop any upgrade that leaves a deployment with a broken installed range."""
+def enforce_requirements(upgrades, slots):
+    """Complete a dependency-safe bundle or discard its incompatible upgrade."""
     kept = list(upgrades)
     while True:
         bad = None
@@ -166,6 +169,17 @@ def enforce_requirements(upgrades):
                     required_version = packages.get(required_key)
                     if required_version is None or not ranges_match(
                             required_version, [requirement['range']], eco):
+                        dependent = find_compatible_dependent_upgrade(
+                            did, source_key, source_version, required_key, required_version)
+                        if dependent is not None and not any(
+                                item['deployment_id'] == did and package_key(
+                                    item['package'], item.get('ecosystem', 'plain')) == source_key
+                                for item in kept):
+                            proposal = kept + [dependent]
+                            if plan_slot_count(proposal) <= slots:
+                                kept.append(dependent)
+                                bad = 'retry'
+                                break
                         bad = next((upgrade for upgrade in kept if upgrade['deployment_id'] == did
                                     and package_key(upgrade['package'], upgrade.get(
                                         'ecosystem', 'plain')) == required_key), None)
@@ -180,7 +194,46 @@ def enforce_requirements(upgrades):
                 break
         if bad is None:
             return kept
+        if bad == 'retry':
+            continue
         kept.remove(bad)
+
+
+def find_compatible_dependent_upgrade(deployment_id, dependent_key, current_version,
+                                      required_key, required_version):
+    eco, package = dependent_key.split('|', 1)
+    current_order = version(current_version, eco)
+    candidates = []
+    for release_id, record in STATE['releases'].items():
+        prefix = dependent_key + '@'
+        if not release_id.startswith(prefix):
+            continue
+        target = release_id[len(prefix):]
+        if version(target, eco) <= current_order:
+            continue
+        if not isinstance(record, dict):
+            continue
+        matching = [item for item in record.get('requires', [])
+                    if package_key(item['package'], eco) == required_key]
+        if matching and not all(ranges_match(required_version, [item['range']], eco)
+                                for item in matching):
+            continue
+        candidates.append(target)
+    if not candidates:
+        return None
+    target = min(candidates, key=lambda value: version(value, eco))
+    return {'deployment_id': deployment_id, 'ecosystem': eco, 'package': package,
+            'version': target}
+
+
+def plan_slot_count(upgrades):
+    slots = set()
+    for upgrade in upgrades:
+        eco = upgrade.get('ecosystem', 'plain')
+        key = package_key(upgrade['package'], eco)
+        slot = (upgrade['deployment_id'], key) if eco == 'plain' else (key, upgrade['version'])
+        slots.add(slot)
+    return len(slots)
 
 
 def baseline_plan(candidates, slots):
