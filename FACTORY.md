@@ -8,7 +8,7 @@ One task message goes in per stage. A tested service in its own folder comes out
 | --- | --- | --- |
 | Express Reviewer | Coordinator | Assigning the stage, relaying real blockers, the final report |
 | Plan Reviewer | Test Author | `stage-N/tests/` and its coverage index |
-| Architect Reviewer | Maker | The service, `Dockerfile`, `RUN.md`, `DESIGN.md` |
+| Architect Reviewer | Maker | The service, `Dockerfile`, `RUN.md`, and `DESIGN.md` once there is a dashboard |
 | Code Reviewer | Auditor | Independent verification and the verdict |
 
 All four run Codex with `gpt-6-luna` at medium effort, through Band's `codex-app-server` transport. The seat names come from the Band agents we reused; the mandates define the roles.
@@ -72,12 +72,19 @@ In practice, stage 1 took 52.5 minutes and stage 2 took 45.8. The seats ran on a
 
 You need Windows, PowerShell 7, Python 3.12, git, Docker, WSL2 for the organizers' checker, and Band Desktop with four Codex agents.
 
-1. Paste each file in `mandates/` into the owner instructions of the agent with the same name. To change the rules, edit `mandates/AGENTS.md` and run `make_mandates.py`.
-2. In a normal terminal, run `owner-set-seats.ps1 -Name <run>`. It sets the model, effort and working folder. Band accepts this only from a person.
-3. Start with empty agent memory and no global `AGENTS.md`.
-4. Adjust the paths and agent ids at the top of `run_stages.ps1`.
-5. Run `supervise.ps1 -Name <run> -Track <track> -Prefix <tag>`. It starts the driver, which creates the repository, the rooms and the task messages.
-6. Download each room's full session from Band when its stage ends.
+1. Lay out one workspace folder, because the scripts find each other by path:
+   - `starfield-buildathon-2026/`: the organizers' kit
+   - `df-runs/factory-next/`: the contents of `factory/`
+   - `df-runs/factory-next/mandates-codex/`: the contents of `mandates/`
+   - `darkfactory/tools/offline_check.py`: moved here from `factory/`
+   - `df-runs/factory-next/tools/venv/`: a Python environment with `playwright` and its Chromium
+   - in WSL2, `~/.venvs/df-kickoff/`: a Python environment with the kit's `harness/requirements.txt`
+2. Paste each seat file from `mandates/` (all except `AGENTS.md`) into the owner instructions of the agent with the same name. To change the rules, edit `AGENTS.md` and run `python make_mandates.py <AGENTS.md> <output folder>`.
+3. In a normal terminal, run `owner-set-seats.ps1 -Name <run>`. It sets the model, effort and working folder. Band accepts this only from a person.
+4. Start with empty agent memory and no global `AGENTS.md`.
+5. Replace our values with yours: the agent handles, the Coordinator id and the starter room (any finished room with the same four agents) at the top of `run_stages.ps1`, and the path to `band.exe` in `dispatch_send.py`.
+6. Run `supervise.ps1 -Name <run> -Track <track> -Prefix <tag>`. It starts the driver, which creates the repository, the rooms and the task messages.
+7. Download each room's full session from Band when its stage ends.
 
 ## Limits
 
