@@ -1,6 +1,6 @@
 from domain import (
     NAME, POLICY, STATE, deployment_view, exposure_view, integer, refresh_exposures,
-    valid_id, version, ecosystem, package_key, release_key, has_release,
+    valid_id, version, ecosystem, package_key, release_key, has_release, register_release,
 )
 from copy import deepcopy
 from planner import upgrade_plan
@@ -40,13 +40,12 @@ class OperationMixin:
                 if bounds['introduced'] is not None and bounds['fixed'] is not None and \
                         version(bounds['introduced'], eco) >= version(bounds['fixed'], eco):
                     raise ValueError()
-            duplicate = key in STATE['releases'] or any(
-                existing.rsplit('@', 1)[0] == key.rsplit('@', 1)[0]
-                and version(existing.rsplit('@', 1)[1], eco) == version(body['version'], eco)
-                for existing in STATE['releases'])
+            duplicate = has_release(body['package'], body['version'], eco)
             if duplicate:
                 return (409, {'error': {'code': 'already_released', 'message': 'already released'}})
-            STATE['releases'][key] = {'day': body['day'], 'requires': requires}
+            release_record = {'day': body['day'], 'requires': requires}
+            STATE['releases'][key] = release_record
+            register_release(key, release_record)
             return (201, {'release': {'ecosystem': eco, 'package': body['package'],
                                      'version': body['version'], 'day': body['day'],
                                      'requires': requires}})

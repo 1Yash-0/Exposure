@@ -10,6 +10,8 @@ LOCK = threading.RLock()
 VERSION = re.compile('^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})$')
 NAME = re.compile('^[a-z0-9][a-z0-9-]{0,63}$')
 IDENT = re.compile('^[A-Za-z0-9_.:-]{1,64}$')
+RELEASE_INDEX_SIGNATURE = None
+RELEASE_INDEX = {}
 
 def initial():
     return {
@@ -58,11 +60,45 @@ def release_key(package, release_version, eco='plain'):
     return package_key(package, eco) + '@' + release_version
 
 
+def find_release(pkey, wanted_version, eco):
+    _ensure_release_index()
+    target = version(wanted_version, eco)
+    return next((record for ordering, _text, record in RELEASE_INDEX.get(pkey, [])
+                 if ordering == target), None)
+
+
+def _ensure_release_index():
+    global RELEASE_INDEX_SIGNATURE, RELEASE_INDEX
+    releases = STATE['releases']
+    signature = (id(releases), len(releases))
+    if RELEASE_INDEX_SIGNATURE != signature:
+        index = {}
+        for release_id, record in releases.items():
+            key, text = release_id.rsplit('@', 1)
+            index.setdefault(key, []).append((version(text, key.split('|', 1)[0]), text, record))
+        RELEASE_INDEX = index
+        RELEASE_INDEX_SIGNATURE = signature
+
+
+def package_releases(pkey, eco):
+    _ensure_release_index()
+    return [(text, record) for _ordering, text, record in RELEASE_INDEX.get(pkey, [])]
+
+
+def register_release(release_id, record):
+    global RELEASE_INDEX_SIGNATURE
+    pkey, text = release_id.rsplit('@', 1)
+    eco = pkey.split('|', 1)[0]
+    signature = (id(STATE['releases']), len(STATE['releases']))
+    if RELEASE_INDEX_SIGNATURE == (signature[0], signature[1] - 1):
+        RELEASE_INDEX.setdefault(pkey, []).append((version(text, eco), text, record))
+        RELEASE_INDEX_SIGNATURE = signature
+    elif RELEASE_INDEX_SIGNATURE != signature:
+        _ensure_release_index()
+
+
 def has_release(package, release_version, eco='plain'):
-    prefix = package_key(package, eco) + '@'
-    target = version(release_version, eco)
-    return any(key.startswith(prefix) and version(key[len(prefix):], eco) == target
-               for key in STATE['releases'])
+    return find_release(package_key(package, eco), release_version, eco) is not None
 
 
 def version(value, eco='plain'):
@@ -199,12 +235,10 @@ def top_level_via(deployment_id, target_package, target_eco, packages=None):
     children = {key: [] for key in packages}
     for source_key, source_version in packages.items():
         eco, source_package = source_key.split('|', 1)
-        release_id = next((key for key in STATE['releases'] if key.startswith(
-            source_key + '@') and version(key.rsplit('@', 1)[1], eco) == version(
-                source_version, eco)), None)
-        if release_id is None:
+        release_record = find_release(source_key, source_version, eco)
+        if release_record is None:
             continue
-        raw_release = STATE['releases'][release_id]
+        raw_release = release_record
         release_record = raw_release if isinstance(raw_release, dict) else {'requires': []}
         for requirement in release_record.get('requires', []):
             target = package_key(requirement['package'], eco)

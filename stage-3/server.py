@@ -247,6 +247,12 @@ class Handler(OperationMixin, BaseHTTPRequestHandler):
         historical = query.get('as_of') if path in ('/exposures', '/summary') or \
             (path.startswith('/deployments/') and self.command == 'GET') else None
         original_state = None
+        current_highest = STATE['highest']
+        advance_day = body.get('day') if isinstance(body, dict) else None
+        previous_snapshot = None
+        if integer(advance_day, 0, 10 ** 18) and advance_day > current_highest:
+            previous_snapshot = {field: deepcopy(value) for field, value in STATE.items()
+                                 if field != 'history'}
         if historical is not None:
             if len(historical) != 1 or not historical[0].isascii() or not historical[0].isdecimal() or \
                     (len(historical[0]) > 1 and historical[0].startswith('0')):
@@ -257,7 +263,7 @@ class Handler(OperationMixin, BaseHTTPRequestHandler):
                 self.fail(422, 'validation_failed')
                 return
             candidates = [entry for entry in STATE.get('history', []) if entry['day'] <= as_of]
-            if candidates:
+            if as_of < current_highest and candidates:
                 original_state = deepcopy(STATE)
                 restored = deepcopy(candidates[-1]['state'])
                 STATE.clear()
@@ -276,9 +282,12 @@ class Handler(OperationMixin, BaseHTTPRequestHandler):
                 STATE.update(original_state)
         if status in (200, 201) and isinstance(body,
             dict) and ('day' in body) and integer(body['day'], 0, 10 ** 18):
+            if previous_snapshot is not None:
+                STATE.setdefault('history', []).append({
+                    'day': current_highest,
+                    'state': previous_snapshot,
+                })
             STATE['highest'] = max(STATE['highest'], body['day'])
-            snapshot = {key: deepcopy(value) for key, value in STATE.items() if key != 'history'}
-            STATE.setdefault('history', []).append({'day': STATE['highest'], 'state': snapshot})
         if key is not None:
             STATE['retries'][slot] = {'path': path, 'body': body, 'status': status,
                 'response': response}

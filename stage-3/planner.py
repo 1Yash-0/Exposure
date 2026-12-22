@@ -1,4 +1,6 @@
-from domain import STATE, package_key, release_key, ranges_match, version
+from domain import (
+    STATE, find_release, package_key, package_releases, release_key, ranges_match, version,
+)
 
 
 def frozen(deployment_id, day):
@@ -91,12 +93,9 @@ def preserves_requirements(deployment_id, changed_key, target_version):
         if source_key == changed_key:
             continue
         eco, _name = source_key.split('|', 1)
-        release_id = next((key for key in STATE['releases'] if key.startswith(
-            source_key + '@') and version(key.rsplit('@', 1)[1], eco) == version(
-                source_version, eco)), None)
-        if release_id is None:
+        record = find_release(source_key, source_version, eco)
+        if record is None:
             continue
-        record = STATE['releases'][release_id]
         for requirement in record.get('requires', []) if isinstance(record, dict) else []:
             required_key = package_key(requirement['package'], eco)
             if required_key == changed_key and not ranges_match(
@@ -129,7 +128,8 @@ def apply_option(candidates, chosen, selected_pairs):
 def upgrade_plan(day, slots, policy):
     candidates = collect_candidates(day)
     if policy == 'baseline':
-        return enforce_requirements(baseline_plan(candidates, slots), slots)
+        selected = enforce_requirements(baseline_plan(candidates, slots), slots)
+        return complete_closures(selected, day, slots)
     chosen_upgrades = []
     selected_pairs = set()
     used_slots = set()
@@ -141,7 +141,137 @@ def upgrade_plan(day, slots, policy):
         slot, upgrades = apply_option(candidates, chosen, selected_pairs)
         chosen_upgrades.extend(upgrades)
         used_slots.add(slot)
-    return enforce_requirements(chosen_upgrades, slots)
+    selected = enforce_requirements(chosen_upgrades, slots)
+    return complete_closures(selected, day, slots)
+
+
+def complete_closures(upgrades, day, slots):
+    """Apply the fewest-upgrade legal bundle when the ordinary walk leaves a slot open."""
+    result = list(upgrades)
+    while plan_slot_count(result) < slots:
+        exposures = [raw for raw in STATE['exposures'].values()
+                     if raw.get('closed_day') is None and
+                     day % 7 in STATE['deployments'][raw['deployment_id']]['windows'] and
+                     not frozen(raw['deployment_id'], day)]
+        exposures.sort(key=lambda raw: (
+            -exposure_weight(raw, STATE['advisories'][raw['advisory_id']],
+                             STATE['deployments'][raw['deployment_id']], day),
+            raw['deployment_id'], raw['advisory_id']))
+        chosen_bundle = None
+        for raw in exposures:
+            did = raw['deployment_id']
+            eco = raw.get('ecosystem', 'plain')
+            pkey = package_key(raw['package'], eco)
+            current = STATE['scans'].get(did, {}).get('packages', {}).get(pkey)
+            if current is None:
+                continue
+            if any(item['deployment_id'] == did and package_key(
+                    item['package'], item.get('ecosystem', 'plain')) == pkey for item in result):
+                continue
+            advisory = STATE['advisories'][raw['advisory_id']]
+            targets = [target for target, _record in package_releases(pkey, eco)
+                       if version(target, eco) > version(current, eco)
+                       and not ranges_match(target, advisory['ranges'], eco)
+                       and release_key(raw['package'], target, eco) not in
+                       set(STATE.get('yanks', []))]
+            targets.sort(key=lambda item: version(item, eco))
+            for target in targets:
+                bundle = minimum_bundle(did, pkey, target)
+                if not bundle:
+                    continue
+                proposed = result + bundle
+                if has_pair_conflict(proposed) or plan_slot_count(proposed) > slots:
+                    continue
+                chosen_bundle = bundle
+                break
+            if chosen_bundle is not None:
+                break
+        if chosen_bundle is None:
+            return result
+        result.extend(chosen_bundle)
+    return result
+
+
+def minimum_bundle(deployment_id, root_key, root_version):
+    installed = STATE['scans'].get(deployment_id, {}).get('packages', {})
+    assignment = {root_key: root_version}
+    visited = set()
+    best = None
+
+    def search(selected):
+        nonlocal best
+        if best is not None and len(selected) >= len(best):
+            return
+        signature = tuple(sorted(selected.items()))
+        if signature in visited:
+            return
+        visited.add(signature)
+        packages = dict(installed)
+        packages.update(selected)
+        problem = None
+        for source_key, source_version in sorted(packages.items()):
+            eco = source_key.split('|', 1)[0]
+            record = find_release(source_key, source_version, eco)
+            if not isinstance(record, dict):
+                continue
+            for requirement in record.get('requires', []):
+                required_key = package_key(requirement['package'], eco)
+                if source_key not in selected and required_key not in selected:
+                    continue
+                required_version = packages.get(required_key)
+                if required_version is None or not ranges_match(
+                        required_version, [requirement['range']], eco):
+                    problem = (source_key, source_version, required_key,
+                               requirement['range'], required_version)
+                    break
+            if problem is not None:
+                break
+        if problem is None:
+            best = dict(selected)
+            return
+        source_key, source_version, required_key, bounds, required_version = problem
+        alternatives = []
+        if source_key not in selected:
+            alternatives.extend(candidate_versions(source_key, source_version, eco=None))
+        if required_key in installed and required_key not in selected and required_key != root_key:
+            required_eco = required_key.split('|', 1)[0]
+            current_required = installed[required_key]
+            alternatives.extend((required_key, candidate) for candidate, _record in
+                                package_releases(required_key, required_eco)
+                                if version(candidate, required_eco) >
+                                version(current_required, required_eco) and
+                                ranges_match(candidate, [bounds], required_eco) and
+                                release_key(required_key.split('|', 1)[1], candidate,
+                                            required_eco) not in set(STATE.get('yanks', [])))
+        for key, candidate in alternatives:
+            next_selected = dict(selected)
+            next_selected[key] = candidate
+            search(next_selected)
+
+    search(assignment)
+    if best is None:
+        return None
+    return [{'deployment_id': deployment_id, 'ecosystem': key.split('|', 1)[0],
+             'package': key.split('|', 1)[1], 'version': value}
+            for key, value in sorted(best.items())]
+
+
+def candidate_versions(pkey, current, eco=None):
+    eco = pkey.split('|', 1)[0]
+    return [(pkey, target) for target, _record in package_releases(pkey, eco)
+            if version(target, eco) > version(current, eco) and
+            release_key(pkey.split('|', 1)[1], target, eco) not in
+            set(STATE.get('yanks', []))]
+
+
+def has_pair_conflict(upgrades):
+    seen = set()
+    for item in upgrades:
+        pair = (item['deployment_id'], package_key(item['package'], item.get('ecosystem', 'plain')))
+        if pair in seen:
+            return True
+        seen.add(pair)
+    return False
 
 
 def enforce_requirements(upgrades, slots):
@@ -160,17 +290,15 @@ def enforce_requirements(upgrades, slots):
             packages.update(changes)
             for source_key, source_version in packages.items():
                 eco, _package = source_key.split('|', 1)
-                release_id = next((key for key in STATE['releases'] if key.startswith(
-                    source_key + '@') and version(key.rsplit('@', 1)[1], eco) == version(
-                        source_version, eco)), None)
-                record = STATE['releases'].get(release_id, {}) if release_id else {}
+                record = find_release(source_key, source_version, eco) or {}
                 for requirement in record.get('requires', []) if isinstance(record, dict) else []:
                     required_key = package_key(requirement['package'], eco)
                     required_version = packages.get(required_key)
                     if required_version is None or not ranges_match(
                             required_version, [requirement['range']], eco):
                         dependent = find_compatible_dependent_upgrade(
-                            did, source_key, source_version, required_key, required_version)
+                            did, source_key, source_version, required_key, required_version) \
+                            if required_version is not None else None
                         if dependent is not None and not any(
                                 item['deployment_id'] == did and package_key(
                                     item['package'], item.get('ecosystem', 'plain')) == source_key
@@ -204,11 +332,7 @@ def find_compatible_dependent_upgrade(deployment_id, dependent_key, current_vers
     eco, package = dependent_key.split('|', 1)
     current_order = version(current_version, eco)
     candidates = []
-    for release_id, record in STATE['releases'].items():
-        prefix = dependent_key + '@'
-        if not release_id.startswith(prefix):
-            continue
-        target = release_id[len(prefix):]
+    for target, record in package_releases(dependent_key, eco):
         if version(target, eco) <= current_order:
             continue
         if not isinstance(record, dict):
