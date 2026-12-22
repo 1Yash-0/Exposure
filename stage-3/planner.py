@@ -72,6 +72,8 @@ def choose_options(candidates, selected_pairs, used_slots, slots, policy):
         releases = sorted({target for _, _, _, fixes in entries for target in fixes},
                           key=lambda item: version(item, eco))
         for target in releases:
+            if not preserves_requirements(did, pkey, target):
+                continue
             slot = (did, pkey) if eco == 'plain' else (pkey, target)
             cost = 0 if slot in used_slots else 1
             if len(used_slots) + cost > slots:
@@ -80,6 +82,27 @@ def choose_options(candidates, selected_pairs, used_slots, slots, policy):
             primary = count if policy == 'coverage' else risk
             options.append(((primary, risk, count), did, pkey, target, slot))
     return options
+
+
+def preserves_requirements(deployment_id, changed_key, target_version):
+    """An isolated upgrade cannot strand a currently installed dependent."""
+    packages = STATE['scans'].get(deployment_id, {}).get('packages', {})
+    for source_key, source_version in packages.items():
+        if source_key == changed_key:
+            continue
+        eco, _name = source_key.split('|', 1)
+        release_id = next((key for key in STATE['releases'] if key.startswith(
+            source_key + '@') and version(key.rsplit('@', 1)[1], eco) == version(
+                source_version, eco)), None)
+        if release_id is None:
+            continue
+        record = STATE['releases'][release_id]
+        for requirement in record.get('requires', []) if isinstance(record, dict) else []:
+            required_key = package_key(requirement['package'], eco)
+            if required_key == changed_key and not ranges_match(
+                    target_version, [requirement['range']], eco):
+                return False
+    return True
 
 
 def apply_option(candidates, chosen, selected_pairs):
