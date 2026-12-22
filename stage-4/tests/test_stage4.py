@@ -94,7 +94,7 @@ class RevisionsAndLateStateTests(unittest.TestCase):
     def test_acceptance_covers_day_and_removes_overdue_weight(self):
         release("marker", "1.0.0", day=10, key="acceptance-day-marker")
         call("POST", "/acceptances", {"deployment_id": "d1", "advisory_id": "A1",
-             "until": 20, "day": 2}, "team1", "accept")
+             "until": 20, "day": 10}, "team1", "accept")
         rows = call("GET", "/exposures?as_of=10", token="ops")[1]["exposures"]
         self.assertEqual(rows[0]["accepted_until"], 20)
         self.assertFalse(rows[0]["overdue"])
@@ -103,7 +103,7 @@ class RevisionsAndLateStateTests(unittest.TestCase):
     def test_acceptance_refusals_for_not_exposed_and_other_team(self):
         body = {"deployment_id": "d2", "advisory_id": "A1", "until": 10, "day": 2}
         self.assertEqual(call("POST", "/acceptances", body, "team1", "owner")[0], 404)
-        self.assertEqual(call("POST", "/acceptances", dict(body, deployment_id="d1"),
+        self.assertEqual(call("POST", "/acceptances", dict(body, deployment_id="d1", advisory_id="missing"),
                               "team1", "missing-exp")[0], 409)
 
     def test_failed_upgrade_leaves_deployment_unchanged(self):
@@ -122,6 +122,7 @@ class RevisionsAndLateStateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
 
 
 
