@@ -55,4 +55,15 @@ randomized pairs (2,000 per ecosystem); every comparison matched.
 
 Full-size evaluation: seed 73 completed with loss 33,422,224 in 398.0 seconds. The slowest response was 0.391 seconds; no violation was reported.
 
+## Stage 4 verification update
+
+The Stage 4 sample checker passed at `99327ca`. The 79 browser-Python tests and the code
+quality check also passed. Planner candidate generation and dependency repair now exclude
+releases whose recorded day is later than the plan day.
+
+A focused score run on seed 11 completed the risk policy with loss 5,867,919, 317.1 seconds
+total and a 0.469 second slowest response. The baseline reference was marked BROKEN at day 39
+for proposing `crane/lib016 2.0-1` while `1.3-1` was running. The comparison is therefore
+incomplete; the baseline failure remains an open finding for independent review.
+
 
