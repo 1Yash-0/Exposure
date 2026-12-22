@@ -207,7 +207,7 @@ def top_level_via(deployment_id, target_package, target_eco, packages=None):
         release_record = raw_release if isinstance(raw_release, dict) else {'requires': []}
         for requirement in release_record.get('requires', []):
             target = package_key(requirement['package'], eco)
-            if target in packages and ranges_match(packages[target], [requirement['range']], eco):
+            if target in packages:
                 parents[target].append(source_key)
     top = [key for key in packages if not parents[key]]
     wanted = package_key(target_package, target_eco)
