@@ -53,7 +53,7 @@ class DependencyTests(unittest.TestCase):
              "requires": req}, "feed", "api-link")
         call("POST", "/releases", {"package": "worker", "version": "4.0.0", "day": 1,
              "requires": req}, "feed", "worker-link")
-        advisory("V", ranges=[{"introduced": None, "fixed": None}])
+        advisory("V", ranges=[{"introduced": None, "fixed": None}], day=1)
         scan([{"package": "libz", "version": "1.0.0"}, {"package": "api", "version": "4.0.0"},
               {"package": "worker", "version": "4.0.0"}])
         rows = call("GET", "/exposures", token="ops")[1]["exposures"]
@@ -112,10 +112,10 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(call("GET", "/exposures?as_of=2&limit=1", token="ops")[0], 200)
 
     def test_as_of_exposures_keep_other_filters_and_paging(self):
-        release("extra", "1.0.0", key="extra")
-        advisory("A2", "extra", day=0)
+        release("extra", "1.0.0", day=5, key="extra")
+        advisory("A2", "extra", day=5)
         scan([{"package": "libz", "version": "1.0.0"}, {"package": "extra", "version": "1.0.0"}],
-             day=1, key="more")
+             day=5, key="more")
         page = call("GET", "/exposures?as_of=1&limit=1&deployment_id=d1&ecosystem=plain",
                     token="ops")[1]
         self.assertEqual(len(page["exposures"]), 1)
@@ -158,7 +158,7 @@ class Stage3PlanningAndImportTests(unittest.TestCase):
         call("POST", "/releases", {"package": "worker", "version": "3.0.0", "day": 1,
              "requires": [{"package": "libz", "range": {"introduced": "1.1.0", "fixed": "2.0.0"}}]},
              "feed", "worker3")
-        advisory("A", ranges=[{"introduced": None, "fixed": "1.1.0"}])
+        advisory("A", ranges=[{"introduced": None, "fixed": "1.1.0"}], day=1)
         scan([{"package": p, "version": "1.0.0"} for p in ["libz", "api", "worker"]])
         plan = call("POST", "/plans", {"day": 7, "slots": 3}, "ops", "p")[1]["plan"]
         by_package = {row["package"]: row["version"] for row in plan["upgrades"]}
