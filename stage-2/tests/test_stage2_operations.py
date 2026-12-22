@@ -56,12 +56,14 @@ class YankAndFreezeTests(unittest.TestCase):
                                   "bad-freeze-" + str(index))[0], 422)
 
     def test_plan_slots_are_shared_by_same_ecosystem_package_version(self):
-        release("shared", "1.0.0", ecosystem="wren", key="w1")
-        release("shared", "2.0.0", ecosystem="wren", key="w2")
-        advisory("W", "shared", [{"introduced": "1.0.0", "fixed": "2.0.0"}], ecosystem="wren")
-        scan([{"ecosystem": "wren", "package": "shared", "version": "1.0.0"}], deployment="d1")
-        scan([{"ecosystem": "wren", "package": "shared", "version": "1.0.0"}], deployment="d2",
-             key="s2")
+        release("shared", "1.0.0", day=1, ecosystem="wren", key="w1")
+        release("shared", "2.0.0", day=1, ecosystem="wren", key="w2")
+        advisory("W", "shared", [{"introduced": "1.0.0", "fixed": "2.0.0"}],
+                 ecosystem="wren", day=1, key="w-advisory")
+        scan([{"ecosystem": "wren", "package": "shared", "version": "1.0.0"}], day=2,
+             deployment="d1", key="w-scan-d1")
+        scan([{"ecosystem": "wren", "package": "shared", "version": "1.0.0"}], day=2,
+             deployment="d2", key="w-scan-d2")
         result = call("POST", "/plans", {"day": 7, "slots": 1}, "ops", "p")
         self.assertEqual(result[0], 201)
         upgrades = result[1]["plan"]["upgrades"]

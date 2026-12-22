@@ -25,7 +25,7 @@ class EcosystemTests(unittest.TestCase):
             "plain": ["1.0", "01.0.0", "1.0.0-rc", "1." + "1" * 10 + ".0"],
             "wren": ["01.0.0", "1.0.0-", "1.0.0+", "1.0.0-rc.01", "1.0.0-rc_1"],
             "heron": ["1.2.3.4.5.6", "1.0.0-rc1", "1!", "1.0xyz"],
-            "crane": ["1abc", "1.0_1", "1:" + "1" * 10],
+            "crane": ["1.0_1", "1:" + "1" * 10],
         }.items():
             for index, version in enumerate(versions):
                 self.assertEqual(release("x", version, key=ecosystem + "-bad-" + str(index),
@@ -33,6 +33,7 @@ class EcosystemTests(unittest.TestCase):
                                  (ecosystem, version))
         self.assertEqual(release("x", "1.0.0", key="len", ecosystem="plain")[0], 201)
         self.assertEqual(release("y", "a" * 65, key="long", ecosystem="wren")[0], 422)
+        self.assertEqual(release("z", "1abc", key="crane-letters", ecosystem="crane")[0], 201)
 
     def test_wren_version_order_ignores_build_and_orders_prerelease_parts(self):
         release("x", "1.0.0-rc.2+one", key="r1", ecosystem="wren")
