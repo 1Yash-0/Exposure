@@ -203,84 +203,84 @@ def minimum_bundle(deployment_id, root_key, root_version, existing, slots):
     fixed_pairs = {(item['deployment_id'], package_key(
         item['package'], item.get('ecosystem', 'plain'))) for item in existing}
     yanked = set(STATE.get('yanks', []))
-    visited = set()
-    def search(selected):
-        signature = tuple(sorted(selected.items()))
-        if signature in visited:
-            return None
-        visited.add(signature)
-        packages = dict(installed)
-        packages.update(selected)
-        extra = [{'deployment_id': deployment_id,
-                  'ecosystem': key.split('|', 1)[0], 'package': key.split('|', 1)[1],
-                  'version': value} for key, value in selected.items() if key not in base]
-        proposed = existing + extra
-        if plan_slot_count(proposed) > slots:
-            return None
-        problem = None
-        moved = set(selected)
-        for source_key, source_version in sorted(packages.items()):
-            eco = source_key.split('|', 1)[0]
-            record = find_release(source_key, source_version, eco)
-            if not isinstance(record, dict):
-                continue
-            for requirement in record.get('requires', []):
-                required_key = package_key(requirement['package'], eco)
-                if source_key not in moved and required_key not in moved:
-                    continue
-                required_version = packages.get(required_key)
-                if required_version is None or not ranges_match(
-                        required_version, [requirement['range']], eco):
-                    problem = (source_key, source_version, required_key,
-                               requirement['range'], required_version)
-                    break
-            if problem is not None:
-                break
-        if problem is None:
-            return extra
-        source_key, source_version, required_key, bounds, required_version = problem
-        dependency_options = []
-        dependent_options = []
-        if required_key in installed and required_key not in selected:
-            required_eco = required_key.split('|', 1)[0]
-            current_required = installed[required_key]
-            dependency_options = [(required_key, target) for target, _record in
-                                  package_releases(required_key, required_eco)
-                                  if version(target, required_eco) >
-                                  version(current_required, required_eco) and
-                                  ranges_match(target, [bounds], required_eco) and
-                                  release_key(required_key.split('|', 1)[1], target,
-                                              required_eco) not in yanked and
-                                  (deployment_id, required_key) not in fixed_pairs]
-        if source_key not in selected and (deployment_id, source_key) not in fixed_pairs:
-            source_eco = source_key.split('|', 1)[0]
-            for target, candidate_record in package_releases(source_key, source_eco):
-                if version(target, source_eco) <= version(source_version, source_eco) or \
-                        release_key(source_key.split('|', 1)[1], target,
-                                    source_eco) in yanked:
-                    continue
-                if required_key in selected:
-                    constraints = [item['range'] for item in
-                                   candidate_record.get('requires', [])
-                                   if package_key(item['package'], source_eco) == required_key] \
-                        if isinstance(candidate_record, dict) else []
-                    if constraints and not all(ranges_match(
-                            packages[required_key], [bounds], source_eco)
-                            for bounds in constraints):
-                        continue
-                dependent_options.append((source_key, target))
-        def ordered(options):
-            return sorted(options, key=lambda item: version(
-                item[1], item[0].split('|', 1)[0]))
-        for key, target in ordered(dependency_options) + ordered(dependent_options):
-            next_selected = dict(selected)
-            next_selected[key] = target
-            found = search(next_selected)
-            if found is not None:
-                return found
-        return None
+    context = (deployment_id, existing, slots, installed, base, fixed_pairs, yanked)
+    return _search_bundle(assignment, context, set())
 
-    return search(assignment)
+
+def _search_bundle(selected, context, visited):
+    deployment_id, existing, slots, installed, base, fixed_pairs, yanked = context
+    signature = tuple(sorted(selected.items()))
+    if signature in visited:
+        return None
+    visited.add(signature)
+    packages = dict(installed)
+    packages.update(selected)
+    extra = [{'deployment_id': deployment_id, 'ecosystem': key.split('|', 1)[0],
+              'package': key.split('|', 1)[1], 'version': value}
+             for key, value in selected.items() if key not in base]
+    if plan_slot_count(existing + extra) > slots:
+        return None
+    problem = _first_bundle_problem(packages, set(selected))
+    if problem is None:
+        return extra
+    options = _bundle_options(problem, selected, packages, installed,
+                              deployment_id, fixed_pairs, yanked)
+    for key, target in options:
+        next_selected = dict(selected)
+        next_selected[key] = target
+        found = _search_bundle(next_selected, context, visited)
+        if found is not None:
+            return found
+    return None
+
+
+def _first_bundle_problem(packages, moved):
+    for source_key, source_version in sorted(packages.items()):
+        eco = source_key.split('|', 1)[0]
+        record = find_release(source_key, source_version, eco)
+        if not isinstance(record, dict):
+            continue
+        for requirement in record.get('requires', []):
+            required_key = package_key(requirement['package'], eco)
+            if source_key not in moved and required_key not in moved:
+                continue
+            required_version = packages.get(required_key)
+            if required_version is None or not ranges_match(
+                    required_version, [requirement['range']], eco):
+                return source_key, source_version, required_key, requirement['range']
+    return None
+
+
+def _bundle_options(problem, selected, packages, installed, deployment_id,
+                    fixed_pairs, yanked):
+    source_key, source_version, required_key, bounds = problem
+    dependency_options = []
+    dependent_options = []
+    if required_key in installed and required_key not in selected:
+        eco = required_key.split('|', 1)[0]
+        current = installed[required_key]
+        dependency_options = [(required_key, target) for target, _ in
+                              package_releases(required_key, eco)
+                              if version(target, eco) > version(current, eco)
+                              and ranges_match(target, [bounds], eco)
+                              and release_key(required_key.split('|', 1)[1], target, eco)
+                              not in yanked and (deployment_id, required_key) not in fixed_pairs]
+    if source_key not in selected and (deployment_id, source_key) not in fixed_pairs:
+        eco = source_key.split('|', 1)[0]
+        for target, record in package_releases(source_key, eco):
+            if version(target, eco) <= version(source_version, eco):
+                continue
+            if release_key(source_key.split('|', 1)[1], target, eco) in yanked:
+                continue
+            if required_key in selected and isinstance(record, dict):
+                constraints = [item['range'] for item in record.get('requires', [])
+                               if package_key(item['package'], eco) == required_key]
+                if constraints and not all(ranges_match(
+                        packages[required_key], [item], eco) for item in constraints):
+                    continue
+            dependent_options.append((source_key, target))
+    ordering = lambda item: version(item[1], item[0].split('|', 1)[0])
+    return sorted(dependency_options, key=ordering) + sorted(dependent_options, key=ordering)
 
 
 def has_pair_conflict(upgrades):

@@ -219,7 +219,7 @@ class Handler(OperationMixin, BaseHTTPRequestHandler):
         except Exception:
             self.fail(422, 'validation_failed')
 
-    def execute(self, path, query, caller):
+    def _prepare_execution(self, path, query, caller):
         mutating = self.command == 'POST'
         body = self.body() if mutating else None
         key = self.headers.get('Idempotency-Key') if path not in ('/_test/reset',
@@ -232,9 +232,9 @@ class Handler(OperationMixin, BaseHTTPRequestHandler):
             if prior:
                 if prior['path'] != path or not json_value_equal(prior['body'], body):
                     self.fail(409, 'idempotency_key_reuse')
-                    return
+                    return None
                 self.send(prior['status'], prior['response'])
-                return
+                return None
         if isinstance(body, dict) and 'day' in body and integer(body['day'], 0,
             10 ** 18) and (body['day'] < STATE['highest']):
             status, response = (409, {'error': {'code': 'stale_time', 'message': 'stale time'}})
@@ -243,7 +243,7 @@ class Handler(OperationMixin, BaseHTTPRequestHandler):
                     'response': response}
             save()
             self.send(status, response)
-            return
+            return None
         historical = query.get('as_of') if path in ('/exposures', '/summary') or \
             (path.startswith('/deployments/') and self.command == 'GET') else None
         original_state = None
@@ -258,11 +258,11 @@ class Handler(OperationMixin, BaseHTTPRequestHandler):
             if len(historical) != 1 or not historical[0].isascii() or not historical[0].isdecimal() or \
                     (len(historical[0]) > 1 and historical[0].startswith('0')):
                 self.fail(422, 'validation_failed')
-                return
+                return None
             as_of = int(historical[0])
             if as_of > STATE['highest'] or as_of < STATE.get('as_of_floor', 0):
                 self.fail(422, 'validation_failed')
-                return
+                return None
             candidates = [entry for entry in STATE.get('history', []) if entry['day'] <= as_of]
             if as_of < current_highest and candidates:
                 history_fields = ('deployments', 'scans', 'advisories', 'exposures')
@@ -272,6 +272,14 @@ class Handler(OperationMixin, BaseHTTPRequestHandler):
                 for field in history_fields:
                     STATE[field] = deepcopy(restored[field])
                 STATE['highest'] = as_of
+        return body, key, slot if key is not None else None, original_state, \
+            current_highest, previous_snapshot
+
+    def execute(self, path, query, caller):
+        prepared = self._prepare_execution(path, query, caller)
+        if prepared is None:
+            return
+        body, key, slot, original_state, current_highest, previous_snapshot = prepared
         try:
             status, response = self.operation(path, query, caller, body)
         except KeyError:
