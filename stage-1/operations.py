@@ -268,7 +268,12 @@ class OperationMixin:
             if set(query) - {'deployment_id', 'limit',
                 'after'} or any((len(v) != 1 for v in query.values())):
                 raise ValueError()
-            limit = int(query.get('limit', ['100'])[0])
+            limit_text = query.get('limit', ['100'])[0]
+            if not limit_text.isascii() or not limit_text.isdecimal():
+                raise ValueError()
+            if len(limit_text) > 1 and limit_text.startswith('0'):
+                raise ValueError()
+            limit = int(limit_text)
             if not 1 <= limit <= 500:
                 raise ValueError()
             did = query.get('deployment_id', [None])[0]
