@@ -161,7 +161,7 @@ class Stage3PlanningAndImportTests(unittest.TestCase):
         call("POST", "/releases", {"package": "worker", "version": "3.0.0", "day": 1,
              "requires": [{"package": "libz", "range": {"introduced": "1.1.0", "fixed": "2.0.0"}}]},
              "feed", "worker3")
-        advisory("A", ranges=[{"introduced": None, "fixed": "1.1.0"}], day=1)
+        advisory("A", ranges=[{"introduced": None, "fixed": "1.1.0"}], day=1, key="plan-advisory")
         scan([{"package": p, "version": "1.0.0"} for p in ["libz", "api", "worker"]])
         plan = call("POST", "/plans", {"day": 7, "slots": 3}, "ops", "p")[1]["plan"]
         by_package = {row["package"]: row["version"] for row in plan["upgrades"]}
