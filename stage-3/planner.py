@@ -126,7 +126,7 @@ def apply_option(candidates, chosen, selected_pairs):
 def upgrade_plan(day, slots, policy):
     candidates = collect_candidates(day)
     if policy == 'baseline':
-        return baseline_plan(candidates, slots)
+        return enforce_requirements(baseline_plan(candidates, slots))
     chosen_upgrades = []
     selected_pairs = set()
     used_slots = set()
@@ -138,7 +138,49 @@ def upgrade_plan(day, slots, policy):
         slot, upgrades = apply_option(candidates, chosen, selected_pairs)
         chosen_upgrades.extend(upgrades)
         used_slots.add(slot)
-    return chosen_upgrades
+    return enforce_requirements(chosen_upgrades)
+
+
+def enforce_requirements(upgrades):
+    """Drop any upgrade that leaves a deployment with a broken installed range."""
+    kept = list(upgrades)
+    while True:
+        bad = None
+        by_deployment = {}
+        for upgrade in kept:
+            did = upgrade['deployment_id']
+            eco = upgrade.get('ecosystem', 'plain')
+            by_deployment.setdefault(did, {})[package_key(upgrade['package'], eco)] = \
+                upgrade['version']
+        for did, changes in by_deployment.items():
+            packages = dict(STATE['scans'].get(did, {}).get('packages', {}))
+            packages.update(changes)
+            for source_key, source_version in packages.items():
+                eco, _package = source_key.split('|', 1)
+                release_id = next((key for key in STATE['releases'] if key.startswith(
+                    source_key + '@') and version(key.rsplit('@', 1)[1], eco) == version(
+                        source_version, eco)), None)
+                record = STATE['releases'].get(release_id, {}) if release_id else {}
+                for requirement in record.get('requires', []) if isinstance(record, dict) else []:
+                    required_key = package_key(requirement['package'], eco)
+                    required_version = packages.get(required_key)
+                    if required_version is None or not ranges_match(
+                            required_version, [requirement['range']], eco):
+                        bad = next((upgrade for upgrade in kept if upgrade['deployment_id'] == did
+                                    and package_key(upgrade['package'], upgrade.get(
+                                        'ecosystem', 'plain')) == required_key), None)
+                        if bad is None:
+                            bad = next((upgrade for upgrade in kept if upgrade['deployment_id'] == did
+                                        and package_key(upgrade['package'], upgrade.get(
+                                            'ecosystem', 'plain')) == source_key), None)
+                        break
+                if bad is not None:
+                    break
+            if bad is not None:
+                break
+        if bad is None:
+            return kept
+        kept.remove(bad)
 
 
 def baseline_plan(candidates, slots):
