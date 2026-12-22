@@ -176,19 +176,27 @@ class Handler(BaseHTTPRequestHandler):
             return
         caller = self.auth(path)
         method_path = (self.command, path)
+        route = None
         if method_path[0] == "POST" and path in ("/releases", "/advisories", "/tokens", "/plans"):
+            route = path
             role = {"/releases": "feed", "/advisories": "feed", "/tokens": "ops", "/plans": "ops"}[path]
-        elif path.endswith("/exploited") and self.command == "POST":
+        elif method_path[0] == "POST" and re.fullmatch(r"/advisories/[^/]+/exploited", path):
+            route = "advisory_exploited"
             role = "feed"
-        elif path.endswith("/scans") and self.command == "POST":
+        elif method_path[0] == "POST" and re.fullmatch(r"/deployments/[^/]+/scans", path):
+            route = "deployment_scan"
             role = "scanner"
-        elif path.endswith("/changes") and self.command == "POST":
+        elif method_path[0] == "POST" and re.fullmatch(r"/deployments/[^/]+/changes", path):
+            route = "deployment_change"
             role = "ops"
         elif self.command == "GET" and path == "/summary":
+            route = "summary"
             role = "ops"
-        elif self.command == "GET" and path.startswith("/advisories/"):
+        elif self.command == "GET" and re.fullmatch(r"/advisories/[^/]+", path):
+            route = "advisory_get"
             role = "ops"
         elif self.command == "GET" and (path == "/exposures" or re.fullmatch(r"/deployments/[^/]+", path)):
+            route = "exposures" if path == "/exposures" else "deployment_get"
             role = "read"
         else:
             self.fail(404, "not_found")
@@ -201,6 +209,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             with LOCK:
+                self.check_path_id(route, path)
                 self.execute(path, query, caller)
         except PermissionError as error:
             self.fail(401, str(error))
@@ -208,6 +217,16 @@ class Handler(BaseHTTPRequestHandler):
             self.fail(404, "not_found")
         except ValueError:
             self.fail(422, "validation_failed")
+
+    def check_path_id(self, route, path):
+        if route in ("deployment_scan", "deployment_change", "deployment_get"):
+            deployment_id = path.split("/")[2]
+            if deployment_id not in STATE["deployments"]:
+                raise KeyError()
+        if route in ("advisory_exploited", "advisory_get"):
+            advisory_id = path.split("/")[2]
+            if advisory_id not in STATE["advisories"]:
+                raise KeyError()
 
     def dispatch(self):
         try:
