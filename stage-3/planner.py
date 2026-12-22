@@ -239,18 +239,19 @@ def minimum_bundle(deployment_id, root_key, root_version, existing, slots):
         if problem is None:
             return extra
         source_key, source_version, required_key, bounds, required_version = problem
-        alternatives = []
+        dependency_options = []
+        dependent_options = []
         if required_key in installed and required_key not in selected:
             required_eco = required_key.split('|', 1)[0]
             current_required = installed[required_key]
-            alternatives.extend((required_key, target) for target, _record in
-                                package_releases(required_key, required_eco)
-                                if version(target, required_eco) >
-                                version(current_required, required_eco) and
-                                ranges_match(target, [bounds], required_eco) and
-                                release_key(required_key.split('|', 1)[1], target,
-                                            required_eco) not in yanked and
-                                (deployment_id, required_key) not in fixed_pairs)
+            dependency_options = [(required_key, target) for target, _record in
+                                  package_releases(required_key, required_eco)
+                                  if version(target, required_eco) >
+                                  version(current_required, required_eco) and
+                                  ranges_match(target, [bounds], required_eco) and
+                                  release_key(required_key.split('|', 1)[1], target,
+                                              required_eco) not in yanked and
+                                  (deployment_id, required_key) not in fixed_pairs]
         if source_key not in selected and (deployment_id, source_key) not in fixed_pairs:
             source_eco = source_key.split('|', 1)[0]
             for target, candidate_record in package_releases(source_key, source_eco):
@@ -267,10 +268,11 @@ def minimum_bundle(deployment_id, root_key, root_version, existing, slots):
                             packages[required_key], [bounds], source_eco)
                             for bounds in constraints):
                         continue
-                alternatives.append((source_key, target))
-        eco_for_key = lambda key: key.split('|', 1)[0]
-        alternatives.sort(key=lambda item: (item[0], version(item[1], eco_for_key(item[0]))))
-        for key, target in alternatives:
+                dependent_options.append((source_key, target))
+        def ordered(options):
+            return sorted(options, key=lambda item: version(
+                item[1], item[0].split('|', 1)[0]))
+        for key, target in ordered(dependency_options) + ordered(dependent_options):
             next_selected = dict(selected)
             next_selected[key] = target
             found = search(next_selected)
