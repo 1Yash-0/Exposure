@@ -113,7 +113,7 @@ class HistoryTests(unittest.TestCase):
 
     def test_as_of_exposures_keep_other_filters_and_paging(self):
         release("extra", "1.0.0", day=5, key="extra")
-        advisory("A2", "extra", day=5)
+        advisory("A2", "extra", day=5, key="a2")
         scan([{"package": "libz", "version": "1.0.0"}, {"package": "extra", "version": "1.0.0"}],
              day=5, key="more")
         page = call("GET", "/exposures?as_of=5&limit=1&deployment_id=d1&ecosystem=plain",
