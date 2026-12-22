@@ -34,7 +34,7 @@ Each stage starts from a copy of the last one and makes the problem harder:
 ┌──────────────┐   ┌──────────────┐   ┌──────────────┐   ┌──────────────┐
 │ warnings     │   │ 4 package    │   │ upgrades     │   │ corrected    │
 │ scans        │   │ ecosystems   │   │ that need    │   │ warnings     │
-│ fix-by days  │──▶│              │──▶│ upgrades     │──▶│ late scans   │
+│ fix-by days  │──>│              │──>│ upgrades     │──>│ late scans   │
 │ daily plan   │   │ dashboard    │   │ past days    │   │ failed fixes │
 └──────────────┘   └──────────────┘   └──────────────┘   └──────────────┘
 ```
