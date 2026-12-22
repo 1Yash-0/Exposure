@@ -256,12 +256,21 @@ def minimum_bundle(deployment_id, root_key, root_version, existing, slots):
                                 (deployment_id, required_key) not in fixed_pairs)
         if source_key not in selected and (deployment_id, source_key) not in fixed_pairs:
             source_eco = source_key.split('|', 1)[0]
-            alternatives.extend((source_key, target) for target, _record in
-                                package_releases(source_key, source_eco)
-                                if version(target, source_eco) >
-                                version(source_version, source_eco) and
-                                release_key(source_key.split('|', 1)[1], target,
-                                            source_eco) not in yanked)
+            for target, candidate_record in package_releases(source_key, source_eco):
+                if version(target, source_eco) <= version(source_version, source_eco) or \
+                        release_key(source_key.split('|', 1)[1], target,
+                                    source_eco) in yanked:
+                    continue
+                if required_key in selected:
+                    constraints = [item['range'] for item in
+                                   candidate_record.get('requires', [])
+                                   if package_key(item['package'], source_eco) == required_key] \
+                        if isinstance(candidate_record, dict) else []
+                    if constraints and not all(ranges_match(
+                            packages[required_key], [bounds], source_eco)
+                            for bounds in constraints):
+                        continue
+                alternatives.append((source_key, target))
         for key, target in alternatives:
             next_selected = dict(selected)
             next_selected[key] = target
