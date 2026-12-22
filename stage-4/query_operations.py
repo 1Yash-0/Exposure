@@ -1,6 +1,6 @@
 from domain import (
     NAME, POLICY, STATE, ecosystem, exposure_view, integer,
-    exposures_at, package_key, valid_id, version,
+    exposures_at, package_key, severity_at, valid_id, version,
 )
 from planner import upgrade_plan
 from views import deployment_view
@@ -83,17 +83,13 @@ class QueryOperationMixin:
             risk = 0
             for x in values:
                 adv = STATE['advisories'][x['advisory_id']]
-                deployment = STATE['deployments'][x['deployment_id']]
-                criticality = deployment['criticality']
-                for change in reversed(STATE.get('changes', {}).get(x['deployment_id'], [])):
-                    if change['day'] <= as_of and 'criticality' in change:
-                        criticality = change['criticality']
-                        break
+                criticality = deployment_view(x['deployment_id'])['criticality']
+                severity = severity_at(x['advisory_id'], as_of, cutoff)
                 exploited = x['exploited']
                 if x['accepted_until'] is None:
                     overdue = as_of > x['fix_by']
                     multiplier = (10 if exploited else 1) * (5 if overdue else 1)
-                    risk += criticality * adv['severity'] * multiplier
+                    risk += criticality * severity * multiplier
             return (200, {'day': as_of, 'open_exposures': len(values),
                 'overdue': sum((x['overdue'] for x in values)),
                     'exploited_open': sum((x['exploited'] for x in values)), 'risk': risk})

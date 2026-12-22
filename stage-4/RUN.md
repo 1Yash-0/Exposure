@@ -15,7 +15,7 @@ Run the HTTP and browser suite with the factory browser Python:
 
 ```powershell
 $env:BASE_URL = "http://127.0.0.1:8000"
-& "E:\\Chaos\\Hackathons\\automated_hackathons\\df-runs\\factory-next\\tools\\venv\\Scripts\\python.exe" -m unittest discover -s stage-3/tests -v
+& "E:\\Chaos\\Hackathons\\automated_hackathons\\df-runs\\factory-next\\tools\\venv\\Scripts\\python.exe" -m unittest discover -s stage-4/tests -v
 ```
 
 The dashboard is served at `/dashboard`. Its stylesheet and script are local files under
