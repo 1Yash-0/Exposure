@@ -1,9 +1,11 @@
 from domain import (
-    NAME, POLICY, STATE, deployment_view, exposure_view, integer, refresh_exposures,
+    NAME, POLICY, STATE, exposure_view, integer, refresh_exposures,
     valid_id, version, ecosystem, package_key, release_key, has_release, register_release,
+    next_sequence,
 )
 from copy import deepcopy
 from planner import upgrade_plan
+from views import deployment_view
 
 from query_operations import QueryOperationMixin
 
@@ -84,6 +86,10 @@ class OperationMixin(QueryOperationMixin):
                     'published_day': body['day'], 'exploited_day': None,
                     'amended_day': None, 'withdrawn_day': None}
             STATE['advisories'][aid] = item
+            STATE.setdefault('advisory_history', {}).setdefault(aid, []).append({
+                'kind': 'published', 'day': body['day'], 'sequence': next_sequence(),
+                'ranges': rs, 'severity': body['severity'],
+            })
             refresh_exposures(body['day'], advisory_ids=[aid])
             return (201, {'advisory': item})
         return None
@@ -134,6 +140,8 @@ class OperationMixin(QueryOperationMixin):
             item['amended_day'] = body['day']
             revision = {k: v for k, v in body.items() if k != 'day'}
             revision['day'] = body['day']
+            revision['kind'] = 'amended'
+            revision['sequence'] = next_sequence()
             STATE.setdefault('advisory_history', {}).setdefault(aid, []).append(revision)
             refresh_exposures(body['day'], advisory_ids=[aid])
             return 200, {'advisory': item}
@@ -150,6 +158,9 @@ class OperationMixin(QueryOperationMixin):
             if item.get('withdrawn_day') is not None:
                 return 409, {'error': {'code': 'withdrawn', 'message': 'withdrawn'}}
             item['withdrawn_day'] = body['day']
+            STATE.setdefault('advisory_history', {}).setdefault(aid, []).append({
+                'kind': 'withdrawn', 'day': body['day'], 'sequence': next_sequence(),
+            })
             refresh_exposures(body['day'], advisory_ids=[aid])
             return 200, {'advisory': item}
 
@@ -175,6 +186,9 @@ class OperationMixin(QueryOperationMixin):
             if since < item['published_day']:
                 return 409, {'error': {'code': 'before_publication', 'message': 'before publication'}}
             item['exploited_day'] = since
+            STATE.setdefault('advisory_exploits', {})[aid] = {
+                'day': since, 'sequence': next_sequence(),
+            }
             return (200, {'advisory': item})
 
     def _operation_part_3(self, path, query, caller, body):
@@ -204,7 +218,8 @@ class OperationMixin(QueryOperationMixin):
                 packages[pkey] = entry['version']
             old_packages = STATE['scans'].get(did, {}).get('packages', {})
             changed_packages = set(old_packages) | set(packages)
-            scan_record = {'day': body['day'], 'packages': packages}
+            scan_record = {'day': body['day'], 'packages': packages,
+                           'sequence': next_sequence()}
             STATE.setdefault('scan_history', {}).setdefault(did, []).append(scan_record)
             current_scan = max(enumerate(STATE['scan_history'][did]),
                                key=lambda pair: (pair[1]['day'], pair[0]))[1]
@@ -237,7 +252,9 @@ class OperationMixin(QueryOperationMixin):
                 next_windows = windows
             item['criticality'] = next_criticality
             item['windows'] = next_windows
-            STATE['changes'].setdefault(did, []).append(dict(body))
+            change = dict(body)
+            change['sequence'] = next_sequence()
+            STATE['changes'].setdefault(did, []).append(change)
             return (200, {'deployment': deployment_view(did)})
         return None
 
@@ -291,9 +308,11 @@ class OperationMixin(QueryOperationMixin):
             if aid not in STATE['advisories'] or active is None or active.get('closed_day') is not None:
                 return 409, {'error': {'code': 'not_exposed', 'message': 'not exposed'}}
             acceptance = {'deployment_id': did, 'advisory_id': aid,
-                          'from': body['day'], 'until': body['until']}
+                          'from': body['day'], 'until': body['until'],
+                          'sequence': next_sequence()}
             STATE.setdefault('acceptances', []).append(acceptance)
-            return 201, {'acceptance': acceptance}
+            return 201, {'acceptance': {key: value for key, value in acceptance.items()
+                                        if key != 'sequence'}}
         result = self._stage2_feed_operations(path, caller, body)
         if result is not None:
             return result

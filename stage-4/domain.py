@@ -21,7 +21,9 @@ def initial():
         'releases': {}, 'advisories': {}, 'scans': {}, 'changes': {},
         'plans': {}, 'exposures': {}, 'highest': 0, 'retries': {},
         'history': [], 'as_of_floor': 0, 'acceptances': [], 'scan_history': {},
-        'advisory_history': {},
+        'advisory_history': {}, 'exposure_intervals': {},
+        'advisory_exploits': {}, 'sequence': 0, 'accepted_requests': [],
+        'known_cutoff': None,
     }
 
 def load():
@@ -39,6 +41,11 @@ STATE.setdefault('freezes', {})
 STATE.setdefault('acceptances', [])
 STATE.setdefault('scan_history', {})
 STATE.setdefault('advisory_history', {})
+STATE.setdefault('exposure_intervals', {})
+STATE.setdefault('sequence', 0)
+STATE.setdefault('accepted_requests', [])
+STATE.setdefault('advisory_exploits', {})
+STATE.setdefault('known_cutoff', None)
 POLICY = os.environ.get('POLICY', 'risk')
 
 def save():
@@ -165,6 +172,10 @@ def ranges_match(v, ranges, eco='plain'):
     return _ranges_match_cached(v, bounds, eco)
 
 
+def next_sequence():
+    return STATE.get('sequence', 0) + 1
+
+
 @lru_cache(maxsize=50000)
 def _ranges_match_cached(v, bounds, eco):
     current = version(v, eco)
@@ -177,76 +188,186 @@ def _ranges_match_cached(v, bounds, eco):
     return False
 
 def refresh_exposures(day, deployment_ids=None, advisory_ids=None, packages=None):
-    package_filter = packages
     if deployment_ids is None:
-        deployments = STATE['deployments'].items()
+        selected_deployments = list(STATE['deployments'])
     else:
-        deployments = ((did, STATE['deployments'][did]) for did in deployment_ids)
-    for did, deployment in deployments:
-        running_packages = STATE['scans'].get(did, {}).get('packages', {})
-        if advisory_ids is None:
-            advisories = STATE['advisories'].items()
-        else:
-            advisories = ((aid, STATE['advisories'][aid]) for aid in advisory_ids)
-        for aid, advisory in advisories:
+        selected_deployments = list(deployment_ids)
+    if advisory_ids is None:
+        selected_advisories = list(STATE['advisories'])
+    else:
+        selected_advisories = list(advisory_ids)
+    package_filter = packages
+    for did in selected_deployments:
+        for aid in selected_advisories:
+            advisory = STATE['advisories'][aid]
             eco = advisory.get('ecosystem', 'plain')
-            if package_filter is not None and package_key(advisory['package'], eco) not in package_filter:
+            pkey = package_key(advisory['package'], eco)
+            if package_filter is not None and pkey not in package_filter:
                 continue
             key = did + '/' + aid
-            pkey = package_key(advisory['package'], eco)
-            current = running_packages.get(pkey)
-            exposed = current is not None and ranges_match(current, advisory['ranges'], eco)
-            active = STATE['exposures'].get(key)
-            if exposed and (active is None or active.get('closed_day') is not None):
-                severity = advisory['severity']
-                if severity >= 90:
-                    delay = 7
-                elif severity >= 70:
-                    delay = 30
-                elif severity >= 40:
-                    delay = 90
-                else:
-                    delay = 180
-                STATE['exposures'][key] = {
-                    'deployment_id': did,
-                    'advisory_id': aid,
-                    'package': advisory['package'],
-                    'ecosystem': eco,
-                    'version': current,
-                    'opened_day': day,
-                    'fix_by': day + delay,
-                    'severity_at_open': severity,
-                    'closed_day': None,
-                }
-            elif not exposed and active is not None and (active.get('closed_day') is None):
-                active['closed_day'] = day
-            elif exposed and active is not None and (active.get('closed_day') is None):
-                active['version'] = current
+            intervals = build_exposure_intervals(did, aid)
+            STATE.setdefault('exposure_intervals', {})[key] = intervals
+            if intervals:
+                STATE['exposures'][key] = intervals[-1]
+            else:
+                STATE['exposures'].pop(key, None)
+
+
+def build_exposure_intervals(deployment_id, advisory_id, known_cutoff=None):
+    advisory = STATE['advisories'][advisory_id]
+    ecosystem_name = advisory.get('ecosystem', 'plain')
+    package_id = package_key(advisory['package'], ecosystem_name)
+    scan_events = STATE.get('scan_history', {}).get(deployment_id, [])
+    if not scan_events:
+        current = STATE['scans'].get(deployment_id)
+        scan_events = [dict(current, sequence=0)] if current else []
+    advisory_events = STATE.get('advisory_history', {}).get(advisory_id, [])
+    if not advisory_events or not any(event.get('kind') == 'published'
+                                      for event in advisory_events):
+        advisory_events = [{
+            'kind': 'published', 'day': advisory['published_day'], 'sequence': 0,
+            'ranges': advisory['ranges'], 'severity': advisory['severity'],
+        }, *advisory_events]
+    events = []
+    for scan in scan_events:
+        sequence = scan.get('sequence', 0)
+        if known_cutoff is None or sequence <= known_cutoff:
+            events.append((scan['day'], sequence, 'scan', scan))
+    for event in advisory_events:
+        sequence = event.get('sequence', 0)
+        if known_cutoff is None or sequence <= known_cutoff:
+            events.append((event['day'], sequence, event['kind'], event))
+    events.sort(key=lambda event: (event[0], event[1]))
+    running_packages = {}
+    current_ranges = None
+    current_severity = advisory['severity']
+    active = False
+    open_record = None
+    intervals = []
+    for event_day, _sequence, event_kind, event in events:
+        if event_kind == 'scan':
+            running_packages = event['packages']
+        elif event_kind == 'withdrawn':
+            active = False
+        elif event_kind == 'amended':
+            active = True
+            current_ranges = event.get('ranges', current_ranges)
+            current_severity = event.get('severity', current_severity)
+        elif event_kind == 'published':
+            active = True
+            current_ranges = event['ranges']
+            current_severity = event['severity']
+        current_version = running_packages.get(package_id)
+        covered = active and current_version is not None and \
+            ranges_match(current_version, current_ranges, ecosystem_name)
+        if covered and open_record is None:
+            open_record = {
+                'deployment_id': deployment_id,
+                'advisory_id': advisory_id,
+                'package': advisory['package'],
+                'ecosystem': ecosystem_name,
+                'version': current_version,
+                'opened_day': event_day,
+                'fix_by': event_day + delay_for(current_severity),
+                'severity_at_open': current_severity,
+                'closed_day': None,
+                'version_history': [],
+            }
+            intervals.append(open_record)
+        elif not covered and open_record is not None:
+            open_record['closed_day'] = event_day
+            open_record = None
+        if covered and open_record is not None:
+            open_record['version'] = current_version
+            entry = {'day': event_day, 'sequence': _sequence, 'version': current_version}
+            if not open_record['version_history'] or \
+                    open_record['version_history'][-1]['version'] != current_version:
+                open_record['version_history'].append(entry)
+    return intervals
+
+
+def exposures_at(read_day, known_cutoff=None):
+    rows = []
+    for deployment_id in STATE['deployments']:
+        for advisory_id in STATE['advisories']:
+            key = deployment_id + '/' + advisory_id
+            intervals = STATE.get('exposure_intervals', {}).get(key, [])
+            if known_cutoff is not None:
+                intervals = build_exposure_intervals(
+                    deployment_id, advisory_id, known_cutoff)
+            for record in intervals:
+                closed_day = record.get('closed_day')
+                if (record['opened_day'] <= read_day and
+                        (closed_day is None or closed_day > read_day)):
+                    rows.append(record)
+    return rows
+
+
+def severity_at(advisory_id, read_day, known_cutoff=None):
+    advisory = STATE['advisories'][advisory_id]
+    events = STATE.get('advisory_history', {}).get(advisory_id, [])
+    publication = next((event for event in events if event.get('kind') == 'published'), None)
+    severity = publication['severity'] if publication else advisory['severity']
+    for event in events:
+        if event.get('kind') == 'published' or event.get('kind') == 'withdrawn':
+            continue
+        if event['day'] > read_day:
+            continue
+        if known_cutoff is not None and event.get('sequence', 0) > known_cutoff:
+            continue
+        if 'severity' in event:
+            severity = event['severity']
+    return severity
+
+
+def delay_for(severity):
+    if severity >= 90:
+        return 7
+    if severity >= 70:
+        return 30
+    if severity >= 40:
+        return 90
+    return 180
+
 
 def exposure_view(record):
+    from views import top_level_via
+
     advisory = STATE['advisories'][record['advisory_id']]
-    read_day = STATE.get('view_day', STATE['highest'])
+    read_day = STATE.get('view_day')
+    if read_day is None:
+        read_day = STATE['highest']
     packages = STATE['scans'].get(record['deployment_id'], {}).get('packages', {})
     scan_history = STATE.get('scan_history', {}).get(record['deployment_id'], [])
-    prior_scans = [scan for scan in scan_history if scan['day'] <= read_day]
+    cutoff = STATE.get('known_cutoff')
+    prior_scans = [scan for scan in scan_history if scan['day'] <= read_day and
+                   (cutoff is None or scan.get('sequence', 0) <= cutoff)]
     if prior_scans:
         latest_scan = max(enumerate(prior_scans),
                           key=lambda pair: (pair[1]['day'], pair[0]))[1]
         packages = latest_scan['packages']
     package_id = package_key(record['package'], record.get('ecosystem', 'plain'))
-    exposure_version = packages.get(package_id, record['version'])
+    versions = [change for change in record.get('version_history', [])
+                if change['day'] <= read_day]
+    exposure_version = versions[-1]['version'] if versions else record['version']
+    cutoff = STATE.get('known_cutoff')
     accepted = [item['until'] for item in STATE.get('acceptances', [])
                 if item['deployment_id'] == record['deployment_id'] and
                 item['advisory_id'] == record['advisory_id'] and
-                item['from'] <= read_day <= item['until']]
+                item['from'] <= read_day <= item['until'] and
+                (cutoff is None or item.get('sequence', 0) <= cutoff)]
     accepted_until = max(accepted) if accepted else None
-    severity = record.get('severity_at_open', advisory['severity'])
-    for amendment in STATE.get('advisory_history', {}).get(record['advisory_id'], []):
-        if amendment['day'] <= read_day:
-            severity = amendment.get('severity', severity)
+    severity = severity_at(record['advisory_id'], read_day, cutoff)
     delay = 7 if severity >= 90 else 30 if severity >= 70 else 90 if severity >= 40 else 180
     opened = record['opened_day']
     fix_by = opened + delay
+    exploit = STATE.get('advisory_exploits', {}).get(record['advisory_id'])
+    exploited_day = advisory['exploited_day']
+    if exploit is not None:
+        if cutoff is None or exploit['sequence'] <= cutoff:
+            exploited_day = exploit['day']
+        else:
+            exploited_day = None
     return {
         'deployment_id': record['deployment_id'],
         'advisory_id': record['advisory_id'],
@@ -255,82 +376,10 @@ def exposure_view(record):
         'version': exposure_version,
         'opened_day': record['opened_day'],
         'fix_by': fix_by,
-        'exploited': advisory['exploited_day'] is not None and advisory['exploited_day'] <= read_day,
+        'exploited': exploited_day is not None and exploited_day <= read_day,
         'overdue': read_day > fix_by and accepted_until is None,
         'accepted_until': accepted_until,
         'via': top_level_via(record['deployment_id'], record['package'],
                              record.get('ecosystem', 'plain'), packages),
     }
-
-
-def top_level_via(deployment_id, target_package, target_eco, packages=None):
-    packages = packages if packages is not None else STATE['scans'].get(
-        deployment_id, {}).get('packages', {})
-    parents = {key: [] for key in packages}
-    children = {key: [] for key in packages}
-    for source_key, source_version in packages.items():
-        eco, source_package = source_key.split('|', 1)
-        release_record = find_release(source_key, source_version, eco)
-        if release_record is None:
-            continue
-        raw_release = release_record
-        release_record = raw_release if isinstance(raw_release, dict) else {'requires': []}
-        for requirement in release_record.get('requires', []):
-            target = package_key(requirement['package'], eco)
-            if target in packages:
-                parents[target].append(source_key)
-                children[source_key].append(target)
-    top = [key for key in packages if not parents[key]]
-    wanted = package_key(target_package, target_eco)
-    found = []
-    for root in top:
-        seen = set()
-        stack = [root]
-        while stack:
-            current = stack.pop()
-            if current == wanted:
-                found.append(root.split('|', 1)[1])
-                break
-            if current in seen:
-                continue
-            seen.add(current)
-            stack.extend(children.get(current, []))
-    return sorted(set(found))
-
-def deployment_view(did):
-    item = STATE['deployments'][did]
-    scan = STATE['scans'].get(did)
-    read_day = STATE.get('view_day', STATE['highest'])
-    history = STATE.get('scan_history', {}).get(did, [])
-    earlier = [item for item in history if item['day'] <= read_day]
-    if earlier:
-        scan = max(enumerate(earlier), key=lambda pair: (pair[1]['day'], pair[0]))[1]
-    elif history:
-        scan = None
-    packages = scan['packages'] if scan else {}
-    changes = STATE.get('changes', {}).get(did, [])
-    criticality = item['criticality']
-    windows = item['windows']
-    for change in reversed(changes):
-        if change['day'] > read_day:
-            continue
-        if 'criticality' in change:
-            criticality = change['criticality']
-            break
-    for change in reversed(changes):
-        if change['day'] > read_day:
-            continue
-        if 'windows' in change:
-            windows = change['windows']
-            break
-    return {
-        'deployment_id': did,
-        'team_id': item['team_id'],
-        'criticality': criticality,
-        'windows': windows,
-        'packages': [{'ecosystem': key.split('|', 1)[0], 'package': key.split('|', 1)[1],
-                      'version': packages[key]} for key in sorted(packages)],
-        'last_scan_day': scan['day'] if scan else None,
-    }
-
 from state_validation import validate_export

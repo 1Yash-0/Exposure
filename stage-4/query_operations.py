@@ -1,8 +1,9 @@
 from domain import (
-    NAME, POLICY, STATE, deployment_view, ecosystem, exposure_view, integer,
-    package_key, valid_id, version,
+    NAME, POLICY, STATE, ecosystem, exposure_view, integer,
+    exposures_at, package_key, valid_id, version,
 )
 from planner import upgrade_plan
+from views import deployment_view
 
 
 class QueryOperationMixin:
@@ -51,18 +52,10 @@ class QueryOperationMixin:
             after = query.get('after', [''])[0]
             if after and (after.count('/') != 1 or not all((valid_id(x) for x in after.split('/')))):
                 raise ValueError()
-            values = []
             read_day = STATE['highest']
-            for exposure in STATE['exposures'].values():
-                if exposure['opened_day'] > read_day:
-                    continue
-                closed_day = exposure.get('closed_day')
-                if closed_day is not None and closed_day <= read_day:
-                    continue
-                advisory = STATE['advisories'][exposure['advisory_id']]
-                withdrawn_day = advisory.get('withdrawn_day')
-                if withdrawn_day is not None and withdrawn_day <= STATE['highest']:
-                    continue
+            cutoff = STATE.get('known_cutoff')
+            values = []
+            for exposure in exposures_at(read_day, cutoff):
                 exposure_did = exposure['deployment_id']
                 if did is not None and exposure_did != did:
                     continue
@@ -84,17 +77,19 @@ class QueryOperationMixin:
             if set(query) - {'as_of', 'known'} or any(len(v) != 1 for v in query.values()):
                 raise ValueError()
             read_day = int(query['as_of'][0]) if 'as_of' in query else STATE['highest']
-            values = [exposure_view(x) for x in STATE['exposures'].values()
-                      if x['opened_day'] <= read_day and
-                      (x.get('closed_day') is None or x['closed_day'] > read_day) and
-                      not (STATE['advisories'][x['advisory_id']].get('withdrawn_day') is not None
-                           and STATE['advisories'][x['advisory_id']]['withdrawn_day'] <= read_day)]
+            cutoff = STATE.get('known_cutoff')
+            values = [exposure_view(x) for x in exposures_at(read_day, cutoff)]
             as_of = int(query['as_of'][0]) if 'as_of' in query else STATE['highest']
             risk = 0
             for x in values:
                 adv = STATE['advisories'][x['advisory_id']]
-                criticality = STATE['deployments'][x['deployment_id']]['criticality']
-                exploited = adv['exploited_day'] is not None and adv['exploited_day'] <= as_of
+                deployment = STATE['deployments'][x['deployment_id']]
+                criticality = deployment['criticality']
+                for change in reversed(STATE.get('changes', {}).get(x['deployment_id'], [])):
+                    if change['day'] <= as_of and 'criticality' in change:
+                        criticality = change['criticality']
+                        break
+                exploited = x['exploited']
                 if x['accepted_until'] is None:
                     overdue = as_of > x['fix_by']
                     multiplier = (10 if exploited else 1) * (5 if overdue else 1)

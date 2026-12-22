@@ -8,7 +8,6 @@ from domain import (
     NAME,
     STATE,
     VERSION,
-    deployment_view,
     exposure_view,
     initial,
     integer,
@@ -23,6 +22,7 @@ from domain import (
     version,
 )
 from operations import OperationMixin
+from views import deployment_view
 
 class Handler(OperationMixin, BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
@@ -216,12 +216,55 @@ class Handler(OperationMixin, BaseHTTPRequestHandler):
                 validate_export(data)
                 STATE.clear()
                 STATE.update(data)
+                refresh_exposures(STATE.get('highest', 0))
                 save()
                 self.send(204)
             else:
                 self.fail(404, 'not_found')
         except Exception:
             self.fail(422, 'validation_failed')
+
+    def _prepare_historical_read(self, path, query, current_highest):
+        historical = query.get('as_of') if path in ('/exposures', '/summary') or \
+            (path.startswith('/deployments/') and self.command == 'GET') else None
+        if historical is None:
+            if 'known' in query:
+                self.fail(422, 'validation_failed')
+                return False, None
+            return True, None
+        if len(historical) != 1 or not historical[0].isascii() or \
+                not historical[0].isdecimal() or (len(historical[0]) > 1 and
+                                                   historical[0].startswith('0')):
+            self.fail(422, 'validation_failed')
+            return False, None
+        as_of = int(historical[0])
+        if as_of > current_highest or as_of < STATE.get('as_of_floor', 0):
+            self.fail(422, 'validation_failed')
+            return False, None
+        original_state = {
+            'highest': STATE['highest'],
+            'known_cutoff': STATE.get('known_cutoff'),
+            'view_day': STATE.get('view_day'),
+        }
+        STATE['highest'] = as_of
+        STATE['view_day'] = as_of
+        known = query.get('known')
+        if known is not None:
+            valid = len(known) == 1 and known[0].isascii() and known[0].isdecimal()
+            canonical = valid and not (len(known[0]) > 1 and known[0].startswith('0'))
+            in_bounds = canonical and int(known[0]) >= as_of and int(known[0]) <= current_highest
+            if not in_bounds:
+                for field, value in original_state.items():
+                    STATE[field] = value
+                self.fail(422, 'validation_failed')
+                return False, None
+            known_day = int(known[0])
+            future = [item['sequence'] for item in STATE.get('accepted_requests', [])
+                      if item['day'] > known_day]
+            STATE['known_cutoff'] = min(future) - 1 if future else STATE.get('sequence', 0)
+        else:
+            STATE['known_cutoff'] = None
+        return True, original_state
 
     def _prepare_execution(self, path, query, caller):
         mutating = self.command == 'POST'
@@ -252,9 +295,6 @@ class Handler(OperationMixin, BaseHTTPRequestHandler):
             save()
             self.send(status, response)
             return None
-        historical = query.get('as_of') if path in ('/exposures', '/summary') or \
-            (path.startswith('/deployments/') and self.command == 'GET') else None
-        original_state = None
         current_highest = STATE['highest']
         advance_day = body.get('day') if isinstance(body, dict) else None
         previous_snapshot = None
@@ -262,39 +302,9 @@ class Handler(OperationMixin, BaseHTTPRequestHandler):
             history_fields = ('deployments', 'scans', 'advisories', 'exposures')
             previous_snapshot = {field: deepcopy(STATE[field]) for field in history_fields}
             previous_snapshot['highest'] = current_highest
-        if historical is not None:
-            if len(historical) != 1 or not historical[0].isascii() or not historical[0].isdecimal() or \
-                    (len(historical[0]) > 1 and historical[0].startswith('0')):
-                self.fail(422, 'validation_failed')
-                return None
-            as_of = int(historical[0])
-            if as_of > STATE['highest'] or as_of < STATE.get('as_of_floor', 0):
-                self.fail(422, 'validation_failed')
-                return None
-            candidates = [entry for entry in STATE.get('history', []) if entry['day'] <= as_of]
-            if as_of < current_highest and candidates:
-                history_fields = ('deployments', 'scans')
-                original_state = {field: STATE[field] for field in history_fields}
-                original_state['highest'] = STATE['highest']
-                restored = candidates[-1]['state']
-                for field in history_fields:
-                    STATE[field] = deepcopy(restored[field])
-                STATE['highest'] = as_of
-        known = query.get('known')
-        if known is not None:
-            valid_number = len(known) == 1 and known[0].isascii() and known[0].isdecimal()
-            canonical = valid_number and not (
-                len(known[0]) > 1 and known[0].startswith('0'))
-            in_bounds = canonical and int(known[0]) >= int(historical[0]) and \
-                int(known[0]) <= current_highest
-            if historical is None or not in_bounds:
-                if original_state is not None:
-                    for field, value in original_state.items():
-                        STATE[field] = value
-                self.fail(422, 'validation_failed')
-                return None
-        if historical is None and known is not None:
-            self.fail(422, 'validation_failed')
+        valid_history, original_state = self._prepare_historical_read(
+            path, query, current_highest)
+        if not valid_history:
             return None
         return body, key, slot if key is not None else None, original_state, \
             current_highest, previous_snapshot
@@ -317,6 +327,11 @@ class Handler(OperationMixin, BaseHTTPRequestHandler):
                     STATE[field] = value
         if status in (200, 201) and isinstance(body,
             dict) and ('day' in body) and integer(body['day'], 0, 10 ** 18):
+            sequence = STATE.get('sequence', 0) + 1
+            STATE['sequence'] = sequence
+            STATE.setdefault('accepted_requests', []).append({
+                'day': body['day'], 'sequence': sequence,
+            })
             if previous_snapshot is not None:
                 STATE.setdefault('history', []).append({
                     'day': current_highest,
@@ -350,6 +365,11 @@ def normalize_export(source):
     data.setdefault('acceptances', [])
     data.setdefault('scan_history', {})
     data.setdefault('advisory_history', {})
+    data.setdefault('exposure_intervals', {})
+    data.setdefault('advisory_exploits', {})
+    data.setdefault('accepted_requests', [])
+    data.setdefault('sequence', 0)
+    data.setdefault('known_cutoff', None)
     # An imported quarter begins at the exporting service's accepted horizon.
     data['as_of_floor'] = data.get('highest', 0)
     releases = data.get('releases')
@@ -364,6 +384,26 @@ def normalize_export(source):
             advisory.setdefault('ecosystem', 'plain')
             advisory.setdefault('amended_day', None)
             advisory.setdefault('withdrawn_day', None)
+    # Stage 3 exports contain only the latest snapshot, so seed equivalent initial events.
+    for did, scan in data.get('scans', {}).items():
+        if did not in data['scan_history'] and isinstance(scan, dict):
+            packages = scan.get('packages', {})
+            data['scan_history'][did] = [{
+                'day': scan.get('day', 0), 'packages': packages, 'sequence': 0,
+            }]
+    for aid, advisory in data.get('advisories', {}).items():
+        if aid not in data['advisory_history'] and isinstance(advisory, dict):
+            data['advisory_history'][aid] = [{
+                'kind': 'published', 'day': advisory.get('published_day', 0),
+                'sequence': 0, 'ranges': advisory.get('ranges', []),
+                'severity': advisory.get('severity', 0),
+            }]
+        exploited = advisory.get('exploited_day') if isinstance(advisory, dict) else None
+        if exploited is not None:
+            data['advisory_exploits'][aid] = {'day': exploited, 'sequence': 0}
+    data['sequence'] = max(data.get('sequence', 0), data.get('highest', 0))
+    if not data.get('accepted_requests') and data.get('highest', 0):
+        data['accepted_requests'] = [{'day': data['highest'], 'sequence': data['sequence']}]
     for scan in data.get('scans', {}).values():
         if isinstance(scan, dict) and isinstance(scan.get('packages'), dict):
             scan['packages'] = {

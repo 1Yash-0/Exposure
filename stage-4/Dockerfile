@@ -8,6 +8,7 @@ COPY query_operations.py /app/query_operations.py
 COPY versioning.py /app/versioning.py
 COPY planner.py /app/planner.py
 COPY plan_bundles.py /app/plan_bundles.py
+COPY views.py /app/views.py
 COPY static /app/static
 ENV PORT=8000
 EXPOSE 8000

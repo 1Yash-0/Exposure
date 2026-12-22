@@ -67,7 +67,8 @@ def validate_export_scans(data):
     for deployment_id, scan in data['scans'].items():
         if deployment_id not in data['deployments'] or not isinstance(scan, dict):
             raise ValueError('import scan')
-        if set(scan) != {'day', 'packages'} or not integer(scan['day'], 0, 10 ** 18):
+        if set(scan) not in ({'day', 'packages'}, {'day', 'packages', 'sequence'}) or \
+                not integer(scan['day'], 0, 10 ** 18):
             raise ValueError('import scan shape')
         if not isinstance(scan['packages'], dict):
             raise ValueError('import scan packages')
@@ -190,7 +191,8 @@ def validate_import_advisory(advisory_id, advisory):
 def validate_import_exposures(data):
     fields = {'deployment_id', 'advisory_id', 'package', 'version', 'opened_day', 'fix_by', 'closed_day'}
     for key, exposure in data['exposures'].items():
-        optional = {'ecosystem', 'severity_at_open'} if isinstance(exposure, dict) else set()
+        optional = {'ecosystem', 'severity_at_open', 'version_history'} \
+            if isinstance(exposure, dict) else set()
         expected = fields | (optional & set(exposure))
         if not isinstance(exposure, dict) or set(exposure) != expected:
             raise ValueError('import exposure shape')
