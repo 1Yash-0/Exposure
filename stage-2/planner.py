@@ -1,0 +1,153 @@
+from domain import STATE, package_key, release_key, ranges_match, version
+
+
+def frozen(deployment_id, day):
+    return any(item['from'] <= day <= item['until']
+               for item in STATE.get('freezes', {}).get(deployment_id, []))
+
+
+def exposure_weight(raw, advisory, deployment, day):
+    exploited = advisory['exploited_day'] is not None and advisory['exploited_day'] <= day
+    overdue = day > raw['fix_by']
+    multiplier = (10 if exploited else 1) * (5 if overdue else 1)
+    return deployment['criticality'] * advisory['severity'] * multiplier
+
+
+def released_fixes(current, ranges, releases, eco, package):
+    yanked = set(STATE.get('yanks', []))
+    return [target for target in releases
+            if version(target, eco) > version(current, eco)
+            and not ranges_match(target, ranges, eco)
+            and release_key(package, target, eco) not in yanked]
+
+
+def collect_candidates(day):
+    releases_by_package = {}
+    for key in STATE['releases']:
+        pkey, target = key.rsplit('@', 1)
+        releases_by_package.setdefault(pkey, []).append(target)
+    candidates = {}
+    for raw in STATE['exposures'].values():
+        if raw.get('closed_day') is not None:
+            continue
+        did = raw['deployment_id']
+        eco = raw.get('ecosystem', 'plain')
+        package = raw['package']
+        pkey = package_key(package, eco)
+        deployment = STATE['deployments'][did]
+        if day % 7 not in deployment['windows'] or frozen(did, day):
+            continue
+        current = STATE['scans'].get(did, {}).get('packages', {}).get(pkey)
+        if current is None:
+            continue
+        advisory = STATE['advisories'][raw['advisory_id']]
+        fixes = released_fixes(current, advisory['ranges'],
+                               releases_by_package.get(pkey, []), eco, package)
+        if fixes:
+            item = (raw, advisory, exposure_weight(raw, advisory, deployment, day), fixes)
+            candidates.setdefault((did, pkey), []).append(item)
+    return candidates
+
+
+def option_score(candidates, did, pkey, target):
+    selected = [entry for entry in candidates[(did, pkey)] if target in entry[3]]
+    risk = sum(entry[2] for entry in selected)
+    count = len(selected)
+    eco = pkey.split('|', 1)[0]
+    if eco != 'plain':
+        for (other_did, other_key), entries in candidates.items():
+            if other_key == pkey and other_did != did:
+                matching = [entry for entry in entries if target in entry[3]]
+                risk += sum(entry[2] for entry in matching)
+                count += len(matching)
+    return risk, count
+
+
+def choose_options(candidates, selected_pairs, used_slots, slots, policy):
+    options = []
+    for (did, pkey), entries in candidates.items():
+        if (did, pkey) in selected_pairs:
+            continue
+        eco = pkey.split('|', 1)[0]
+        releases = sorted({target for _, _, _, fixes in entries for target in fixes},
+                          key=lambda item: version(item, eco))
+        for target in releases:
+            slot = (did, pkey) if eco == 'plain' else (pkey, target)
+            cost = 0 if slot in used_slots else 1
+            if len(used_slots) + cost > slots:
+                continue
+            risk, count = option_score(candidates, did, pkey, target)
+            primary = count if policy == 'coverage' else risk
+            options.append(((primary, risk, count), did, pkey, target, slot))
+    return options
+
+
+def apply_option(candidates, chosen, selected_pairs):
+    _score, did, pkey, target, slot = chosen
+    eco, package = pkey.split('|', 1)
+    result = []
+    for (candidate_did, candidate_key), entries in candidates.items():
+        if (candidate_did, candidate_key) in selected_pairs:
+            continue
+        if eco == 'plain' and (candidate_did, candidate_key) != (did, pkey):
+            continue
+        if eco != 'plain' and candidate_key != pkey:
+            continue
+        if any(target in entry[3] for entry in entries):
+            selected_pairs.add((candidate_did, candidate_key))
+            result.append({'deployment_id': candidate_did, 'ecosystem': eco,
+                           'package': package, 'version': target})
+    return slot, result
+
+
+def upgrade_plan(day, slots, policy):
+    candidates = collect_candidates(day)
+    if policy == 'baseline':
+        return baseline_plan(candidates, slots)
+    chosen_upgrades = []
+    selected_pairs = set()
+    used_slots = set()
+    while len(used_slots) < slots:
+        options = choose_options(candidates, selected_pairs, used_slots, slots, policy)
+        if not options:
+            break
+        chosen = max(options, key=lambda option: option[0])
+        slot, upgrades = apply_option(candidates, chosen, selected_pairs)
+        chosen_upgrades.extend(upgrades)
+        used_slots.add(slot)
+    return chosen_upgrades
+
+
+def baseline_plan(candidates, slots):
+    ranked = []
+    for (did, pkey), entries in candidates.items():
+        eco = pkey.split('|', 1)[0]
+        for raw, _advisory, weight, fixes in entries:
+            oldest = min(fixes, key=lambda item: version(item, eco))
+            ranked.append((-weight, did, raw['advisory_id'], pkey, oldest))
+    ranked.sort()
+    selected = set()
+    slots_used = set()
+    result = []
+    for _weight, did, _advisory_id, pkey, target in ranked:
+        if len(slots_used) >= slots:
+            break
+        eco, package = pkey.split('|', 1)
+        slot = (did, pkey) if eco == 'plain' else (pkey, target)
+        if (did, pkey) in selected:
+            continue
+        if eco == 'plain':
+            result.append({'deployment_id': did, 'ecosystem': eco,
+                           'package': package, 'version': target})
+            selected.add((did, pkey))
+            slots_used.add(slot)
+            continue
+        for (other_did, other_key), entries in candidates.items():
+            if other_key != pkey or (other_did, other_key) in selected:
+                continue
+            if any(target in entry[3] for entry in entries):
+                result.append({'deployment_id': other_did, 'ecosystem': eco,
+                               'package': package, 'version': target})
+                selected.add((other_did, other_key))
+        slots_used.add(slot)
+    return result
