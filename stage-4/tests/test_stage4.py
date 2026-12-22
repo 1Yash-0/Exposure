@@ -107,7 +107,9 @@ class RevisionsAndLateStateTests(unittest.TestCase):
                               "team1", "missing-exp")[0], 409)
 
     def test_failed_upgrade_leaves_deployment_unchanged(self):
-        self.assertEqual(call("GET", "/deployments/d1", token="ops")[1]["deployment"]["packages"][0]["version"],
+        deployment = call("GET", "/deployments/d1", token="ops")[1]["deployment"]
+        version = deployment["packages"][0]["version"]
+        self.assertEqual(version,
                          "1.0.0")
 
     def test_stage3_export_import_retains_state_and_enforces_day_floor(self):
@@ -120,5 +122,6 @@ class RevisionsAndLateStateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
 
 
