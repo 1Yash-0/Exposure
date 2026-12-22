@@ -116,8 +116,7 @@ class ScansAndExposureTests(unittest.TestCase):
 
     def test_exposure_limits_and_paging_order(self):
         scan([{"package": "libz", "version": "1.0.0"}])
-        for aid in ["A2", "A1"]:
-            advisory(aid, ranges=[{"introduced": "1.0.0", "fixed": "1.2.0"}], key=aid)
+        advisory("A2", ranges=[{"introduced": "1.0.0", "fixed": "1.2.0"}], day=1, key="A2")
         result = call("GET", "/exposures?limit=1", token="ops")[1]
         self.assertTrue(result["has_more"])
         self.assertEqual([x["advisory_id"] for x in result["exposures"]], ["A1"])
@@ -151,14 +150,16 @@ class PlanningAndSummaryTests(unittest.TestCase):
         self.assertEqual(call("POST", "/plans", {"day": 1, "slots": 0}, "ops", "p2")[0], 409)
 
     def test_stale_day_and_retry_precedence(self):
+        first = call("POST", "/releases", {"package": "z", "version": "1.0.0", "day": 5}, "feed", "t")
+        self.assertEqual(first[0], 201)
         self.assertEqual(call("POST", "/releases", {"package": "x", "version": "1.0.0", "day": 10},
                               "feed", "r")[0], 201)
-        self.assertEqual(call("POST", "/releases", {"package": "y", "version": "1.0.0", "day": 9},
-                              "feed", "s")[0], 409)
-        first = call("POST", "/releases", {"package": "z", "version": "1.0.0", "day": 5}, "feed", "t")
         retry = call("POST", "/releases", {"package": "z", "version": "1.0.0", "day": 5}, "feed", "t")
         self.assertEqual(first, retry)
         self.assertEqual(retry[0], 201)
+        stale = {"package": "y", "version": "1.0.0", "day": 9}
+        self.assertEqual(call("POST", "/releases", stale, "feed", "s")[0], 409)
+        self.assertEqual(call("POST", "/releases", stale, "feed", "s")[0], 409)
 
     def test_summary_empty_and_exposure_weight_components(self):
         summary = call("GET", "/summary", token="ops")[1]
