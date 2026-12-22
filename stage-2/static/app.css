@@ -199,7 +199,6 @@ tbody tr:last-child td {
 .state {
   font-size: 12px;
   font-weight: 800;
-  text-transform: uppercase;
 }
 .state.exploited, .state.overdue {
   color: var(--danger);
