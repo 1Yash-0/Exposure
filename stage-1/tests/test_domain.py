@@ -112,7 +112,8 @@ class ScansAndExposureTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(result["deployment"]["criticality"], 5)
         self.assertEqual(call("POST", "/deployments/d1/changes", {"day": 3}, "ops", "c2")[0], 422)
-        self.assertEqual(call("POST", "/deployments/d1/changes", {"day": 3, "windows": [7]}, "ops", "c3")[0], 422)
+        invalid_windows = {"day": 3, "windows": [7]}
+        self.assertEqual(call("POST", "/deployments/d1/changes", invalid_windows, "ops", "c3")[0], 422)
 
     def test_exposure_limits_and_paging_order(self):
         scan([{"package": "libz", "version": "1.0.0"}])
