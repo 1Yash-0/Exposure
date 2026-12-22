@@ -297,8 +297,13 @@ class Handler(OperationMixin, BaseHTTPRequestHandler):
         save()
         self.send(status, response)
 
+
+class ExposureHTTPServer(ThreadingHTTPServer):
+    # The service contract permits fifty requests in flight.
+    request_queue_size = 64
+
 def main():
-    server = ThreadingHTTPServer(('0.0.0.0', int(os.environ.get('PORT', '8000'))), Handler)
+    server = ExposureHTTPServer(('0.0.0.0', int(os.environ.get('PORT', '8000'))), Handler)
     server.daemon_threads = True
     server.serve_forever()
 
