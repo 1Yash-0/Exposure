@@ -145,7 +145,7 @@ def upgrade_plan(day, slots, policy):
     candidates = collect_candidates(day)
     if policy == 'baseline':
         selected = enforce_requirements(baseline_plan(candidates, slots), slots)
-        return complete_closures(selected, day, slots)
+        return complete_closures(selected, day, slots, candidates)
     chosen_upgrades = []
     selected_pairs = set()
     used_slots = set()
@@ -158,10 +158,10 @@ def upgrade_plan(day, slots, policy):
         chosen_upgrades.extend(upgrades)
         used_slots.add(slot)
     selected = enforce_requirements(chosen_upgrades, slots)
-    return complete_closures(selected, day, slots)
+    return complete_closures(selected, day, slots, candidates)
 
 
-def complete_closures(upgrades, day, slots):
+def complete_closures(upgrades, day, slots, candidates):
     """Apply the fewest-upgrade legal bundle when the ordinary walk leaves a slot open."""
     result = list(upgrades)
     while plan_slot_count(result) < slots:
@@ -185,12 +185,12 @@ def complete_closures(upgrades, day, slots):
             if any(item['deployment_id'] == did and package_key(
                     item['package'], item.get('ecosystem', 'plain')) == pkey for item in result):
                 continue
-            advisory = STATE['advisories'][raw['advisory_id']]
-            targets = [target for target, _record in package_releases(pkey, eco)
-                       if version(target, eco) > version(current, eco)
-                       and not ranges_match(target, advisory['ranges'], eco)
-                       and release_key(raw['package'], target, eco) not in
-                       set(STATE.get('yanks', []))]
+            entry = next((candidate for candidate in candidates.get((did, pkey), [])
+                          if candidate[0] is raw), None)
+            if entry is None:
+                continue
+            targets = [target for target in entry[3]
+                       if version(target, eco) > version(current, eco)]
             targets.sort(key=lambda item: version(item, eco))
             for target in targets:
                 bundle = minimum_bundle(did, pkey, target, result, slots)
