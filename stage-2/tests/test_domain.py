@@ -26,10 +26,12 @@ class FeedTests(unittest.TestCase):
             {"introduced": None, "fixed": None}], "severity": 0, "likelihood": 1000, "day": 0}
         self.assertEqual(call("POST", "/advisories", base, "feed", "a")[0], 201)
         self.assertEqual(call("POST", "/advisories", base, "feed", "b")[0], 409)
-        for ranges in [[], [{"introduced": "2.0.0", "fixed": "1.0.0"}],
-                       [{"introduced": None, "fixed": None, "extra": 1}], [None]]:
-            candidate = dict(base, advisory_id="A" + str(len(str(ranges))), ranges=ranges)
-            self.assertEqual(call("POST", "/advisories", candidate, "feed", "r")[0], 422)
+        invalid_ranges = [[], [{"introduced": "2.0.0", "fixed": "1.0.0"}],
+                          [{"introduced": None, "fixed": None, "extra": 1}], [None]]
+        for index, ranges in enumerate(invalid_ranges):
+            candidate = dict(base, advisory_id="A" + str(index), ranges=ranges)
+            self.assertEqual(call("POST", "/advisories", candidate, "feed",
+                                  "bad-range-" + str(index))[0], 422)
 
     def test_advisory_severity_likelihood_and_range_count_bounds(self):
         base = {"advisory_id": "B", "package": "x", "ranges": [
@@ -39,7 +41,8 @@ class FeedTests(unittest.TestCase):
                  ("ranges", [{"introduced": None, "fixed": None}] * 11)]
         for number, (field, value) in enumerate(cases):
             candidate = dict(base, advisory_id="B" + str(number), **{field: value})
-            self.assertEqual(call("POST", "/advisories", candidate, "feed", "k")[0], 422)
+            self.assertEqual(call("POST", "/advisories", candidate, "feed",
+                                  "bad-field-" + str(number))[0], 422)
 
 
 class ScansAndExposureTests(unittest.TestCase):
@@ -54,7 +57,8 @@ class ScansAndExposureTests(unittest.TestCase):
         status, result = call("GET", "/deployments/d1", token="team1")
         self.assertEqual(status, 200)
         deployment = result["deployment"]
-        self.assertEqual(deployment["packages"], [{"package": "libz", "version": "1.0.0"}])
+        self.assertEqual(deployment["packages"], [{"ecosystem": "plain", "package": "libz",
+                                                    "version": "1.0.0"}])
         self.assertEqual(deployment["last_scan_day"], 1)
         self.assertEqual(scan([], day=2, key="s2")[0], 200)
         self.assertEqual(call("GET", "/deployments/d1", token="ops")[1]["deployment"]["packages"], [])
@@ -66,10 +70,11 @@ class ScansAndExposureTests(unittest.TestCase):
         self.assertEqual(call("GET", "/deployments/d1", token="ops")[1]["deployment"]["packages"], [])
 
     def test_scan_body_rejects_extra_and_wrong_fields(self):
-        for packages in [None, {}, [{"package": "libz", "version": "1.0.0", "extra": 1}],
-                         [{"package": "libz"}], [{"package": [], "version": "1.0.0"}]]:
+        for index, packages in enumerate([None, {}, [{"package": "libz", "version": "1.0.0",
+                                                       "extra": 1}], [{"package": "libz"}],
+                                          [{"package": [], "version": "1.0.0"}]]):
             self.assertEqual(call("POST", "/deployments/d1/scans", {"day": 1, "packages": packages},
-                                  "scanner", "bad")[0], 422)
+                                  "scanner", "bad-scan-" + str(index))[0], 422)
 
     def test_scan_package_order_is_lexical(self):
         release("beta", "1.0.0", key="rb")
@@ -78,6 +83,7 @@ class ScansAndExposureTests(unittest.TestCase):
               {"package": "alpha", "version": "1.0.0"}])
         packages = call("GET", "/deployments/d1", token="ops")[1]["deployment"]["packages"]
         self.assertEqual([p["package"] for p in packages], ["alpha", "beta"])
+        self.assertEqual([p["ecosystem"] for p in packages], ["plain", "plain"])
 
     def test_exposure_opens_closes_and_reopens(self):
         scan([{"package": "libz", "version": "1.0.0"}])
@@ -142,11 +148,12 @@ class PlanningAndSummaryTests(unittest.TestCase):
         status, result = call("POST", "/plans", {"day": 7, "slots": 1}, "ops", "p3")
         self.assertEqual(status, 409)
         self.assertEqual(call("GET", "/deployments/d1", token="ops")[1]["deployment"]["packages"],
-                         [{"package": "x", "version": "1.0.0"}])
+                         [{"ecosystem": "plain", "package": "x", "version": "1.0.0"}])
 
     def test_plan_validation_and_plan_duplicate(self):
-        for slots in [-1, 1001, True, 1.2]:
-            self.assertEqual(call("POST", "/plans", {"day": 1, "slots": slots}, "ops", "p")[0], 422)
+        for index, slots in enumerate([-1, 1001, True, 1.2]):
+            self.assertEqual(call("POST", "/plans", {"day": 1, "slots": slots}, "ops",
+                                  "bad-slots-" + str(index))[0], 422)
         self.assertEqual(call("POST", "/plans", {"day": 1, "slots": 0}, "ops", "p1")[0], 201)
         self.assertEqual(call("POST", "/plans", {"day": 1, "slots": 0}, "ops", "p2")[0], 409)
 

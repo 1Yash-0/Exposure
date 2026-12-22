@@ -49,10 +49,11 @@ class YankAndFreezeTests(unittest.TestCase):
                                                      "until": 3, "day": 1}, "team1", "f")[0], 404)
         self.assertEqual(call("POST", "/freezes", {"deployment_id": "no", "from": 2,
                                                      "until": 3, "day": 1}, "ops", "f2")[0], 404)
-        for start, end, day in [(3, 2, 1), (1, 2, 2), (True, 3, 1), (1, 1, -1)]:
+        invalid_ranges = [(3, 2, 1), (1, 2, 2), (True, 3, 1), (1, 1, -1)]
+        for index, (start, end, day) in enumerate(invalid_ranges):
             self.assertEqual(call("POST", "/freezes", {"deployment_id": "d1", "from": start,
                                                          "until": end, "day": day}, "ops",
-                                  "bad" + str(start))[0], 422)
+                                  "bad-freeze-" + str(index))[0], 422)
 
     def test_plan_slots_are_shared_by_same_ecosystem_package_version(self):
         release("shared", "1.0.0", ecosystem="wren", key="w1")
@@ -82,7 +83,7 @@ class StageTransferTests(unittest.TestCase):
         self.assertEqual(call("POST", "/_test/reset", RESET)[0], 204)
         self.assertEqual(call("POST", "/_test/import", document)[0], 204)
         self.assertEqual(call("GET", "/deployments/d1", token="ops")[1]["deployment"]["packages"],
-                         [{"package": "plain", "version": "1.0.0"}])
+                         [{"ecosystem": "plain", "package": "plain", "version": "1.0.0"}])
         self.assertEqual(call("GET", "/exposures", token="ops")[1]["exposures"][0]["ecosystem"],
                          "plain")
         self.assertEqual(call("POST", "/releases", {"package": "later", "version": "1.0.0",

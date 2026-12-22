@@ -86,21 +86,24 @@ class ValidationAndRoutingTests(unittest.TestCase):
         reset()
 
     def test_release_versions_and_package_names(self):
-        for version in ["01.2.3", "1.2", "1.2.3x", "1.1234567890.0", None]:
+        for index, version in enumerate(["01.2.3", "1.2", "1.2.3x", "1.1234567890.0", None]):
             with self.subTest(version=version):
                 self.assertEqual(call("POST", "/releases", {"package": "libz", "version": version,
-                                                              "day": 0}, "feed", "k")[0], 422)
-        for package in ["Upper", "x_", "-x", "a" * 65]:
+                                                              "day": 0}, "feed",
+                                 "bad-version-" + str(index))[0], 422)
+        for index, package in enumerate(["Upper", "x_", "-x", "a" * 65]):
             self.assertEqual(call("POST", "/releases", {"package": package, "version": "1.0.0",
-                                                          "day": 0}, "feed", "k")[0], 422)
+                                                          "day": 0}, "feed",
+                             "bad-package-" + str(index))[0], 422)
 
     def test_strict_integer_types_and_extra_fields(self):
-        for day in [True, 1.0, "1", -1]:
+        for index, day in enumerate([True, 1.0, "1", -1]):
             self.assertEqual(call("POST", "/releases", {"package": "libz", "version": "1.0.0",
-                                                          "day": day}, "feed", "x")[0], 422)
+                                                          "day": day}, "feed",
+                             "bad-day-" + str(index))[0], 422)
         self.assertEqual(call("POST", "/releases", {"package": "libz", "version": "1.0.0",
-                                                      "day": 0, "extra": 1}, "feed", "x")[0], 422)
-        self.assertEqual(call("POST", "/releases", None, "feed", "x")[0], 422)
+                                                      "day": 0, "extra": 1}, "feed", "extra")[0], 422)
+        self.assertEqual(call("POST", "/releases", None, "feed", "null-body")[0], 422)
 
     def test_idempotency_key_validation_and_path_scope(self):
         body = {"package": "libz", "version": "1.0.0", "day": 0}

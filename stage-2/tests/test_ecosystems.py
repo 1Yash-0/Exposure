@@ -17,9 +17,10 @@ class EcosystemTests(unittest.TestCase):
         self.assertEqual([(x["ecosystem"], x["package"]) for x in rows], [("wren", "libz")])
 
     def test_ecosystem_value_and_version_syntax_are_validated(self):
-        for ecosystem in ["other", "", None, 1, True]:
+        for index, ecosystem in enumerate(["other", "", None, 1, True]):
             body = {"package": "x", "version": "1.0.0", "day": 0, "ecosystem": ecosystem}
-            self.assertEqual(call("POST", "/releases", body, "feed", "r")[0], 422)
+            self.assertEqual(call("POST", "/releases", body, "feed",
+                                  "bad-ecosystem-" + str(index))[0], 422)
         for ecosystem, versions in {
             "plain": ["1.0", "01.0.0", "1.0.0-rc", "1." + "1" * 10 + ".0"],
             "wren": ["01.0.0", "1.0.0-", "1.0.0+", "1.0.0-rc.01", "1.0.0-rc_1"],
@@ -27,7 +28,8 @@ class EcosystemTests(unittest.TestCase):
             "crane": ["1abc", "1.0_1", "1:" + "1" * 10],
         }.items():
             for index, version in enumerate(versions):
-                self.assertEqual(release("x", version, key="r" + str(index), ecosystem=ecosystem)[0], 422,
+                self.assertEqual(release("x", version, key=ecosystem + "-bad-" + str(index),
+                                         ecosystem=ecosystem)[0], 422,
                                  (ecosystem, version))
         self.assertEqual(release("x", "1.0.0", key="len", ecosystem="plain")[0], 201)
         self.assertEqual(release("y", "a" * 65, key="long", ecosystem="wren")[0], 422)
