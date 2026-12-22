@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Exposure | Operations dashboard</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="masthead">
+      <div><p class="eyebrow">Exposure / Operations</p><h1>Open exposure ledger</h1></div>
+      <p class="status-mark">Fleet security<br><strong>Live view</strong></p>
+    </header>
+    <form id="access-form" class="access" autocomplete="off">
+      <label for="token">Operations token</label>
+      <input id="token" data-testid="dashboard-token" type="password" spellcheck="false">
+      <button data-testid="dashboard-open" type="submit">Open fleet</button>
+      <button data-testid="dashboard-refresh" type="button" hidden>Refresh</button>
+    </form>
+    <p class="error" data-testid="dashboard-error" role="alert" aria-live="polite" hidden></p>
+    <section id="fleet" hidden aria-live="polite">
+      <template id="fleet-content">
+      <div class="summary" aria-label="Fleet summary">
+        <article><span>As of day</span><strong data-testid="summary-day"></strong></article>
+        <article><span>Open exposures</span><strong data-testid="summary-open-exposures"></strong></article>
+        <article><span>Overdue</span><strong data-testid="summary-overdue"></strong></article>
+        <article><span>Exploited, open</span><strong data-testid="summary-exploited-open"></strong></article>
+        <article class="risk"><span>Total risk</span><strong data-testid="summary-risk"></strong>
+          <div class="risk-track" role="img" aria-label="Risk relative to one million">
+            <span id="risk-fill"></span>
+          </div>
+        </article>
+      </div>
+      <div class="ledger-heading">
+        <div><p class="eyebrow">Action queue</p><h2>Exposures</h2></div>
+        <label for="ecosystem">Ecosystem
+          <select id="ecosystem" data-testid="exposures-ecosystem">
+            <option value="">All ecosystems</option><option value="plain">plain</option>
+            <option value="wren">wren</option><option value="heron">heron</option>
+            <option value="crane">crane</option>
+          </select>
+        </label>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Deployment / advisory</th>
+              <th>Package</th>
+              <th>Version</th>
+              <th>Fix by</th>
+              <th>State</th>
+            </tr>
+          </thead>
+          <tbody data-testid="exposures"></tbody>
+        </table>
+      </div>
+      <p id="empty" class="empty" hidden>No open exposures in this ecosystem.</p>
+      </template>
+    </section>
+  </main>
+</body>
+</html>
