@@ -146,7 +146,10 @@ def baseline_plan(candidates, slots):
     for (did, pkey), entries in candidates.items():
         eco = pkey.split('|', 1)[0]
         for raw, _advisory, weight, fixes in entries:
-            oldest = min(fixes, key=lambda item: version(item, eco))
+            safe_fixes = [target for target in fixes if preserves_requirements(did, pkey, target)]
+            if not safe_fixes:
+                continue
+            oldest = min(safe_fixes, key=lambda item: version(item, eco))
             ranked.append((-weight, did, raw['advisory_id'], pkey, oldest))
     ranked.sort()
     selected = set()
