@@ -13,7 +13,7 @@ class OperationMixin:
                 raise ValueError()
             if not isinstance(body['package'], str) or not NAME.fullmatch(body['package']):
                 raise ValueError()
-            eco = ecosystem(body.get('ecosystem'))
+            eco = ecosystem(body.get('ecosystem', 'plain'))
             version(body['version'], eco)
             if not integer(body['day'], 0, 10 ** 18):
                 raise ValueError()
@@ -35,7 +35,7 @@ class OperationMixin:
             if not isinstance(body, dict) or set(body) not in (required, required | {'ecosystem'}):
                 raise ValueError()
             aid, package = (body['advisory_id'], body['package'])
-            eco = ecosystem(body.get('ecosystem'))
+            eco = ecosystem(body.get('ecosystem', 'plain'))
             if not valid_id(aid) or not isinstance(package, str) or (not NAME.fullmatch(package)):
                 raise ValueError()
             rs = body['ranges']
@@ -95,7 +95,7 @@ class OperationMixin:
                     raise ValueError()
                 if not isinstance(entry['package'], str) or not NAME.fullmatch(entry['package']):
                     raise ValueError()
-                eco = ecosystem(entry.get('ecosystem'))
+                eco = ecosystem(entry.get('ecosystem', 'plain'))
                 version(entry['version'], eco)
                 pkey = package_key(entry['package'], eco)
                 if pkey in packages:
@@ -280,7 +280,7 @@ class OperationMixin:
             package = body['package']
             if not isinstance(package, str) or not NAME.fullmatch(package):
                 raise ValueError()
-            eco = ecosystem(body.get('ecosystem'))
+            eco = ecosystem(body.get('ecosystem', 'plain'))
             version(body['version'], eco)
             if not integer(body['day'], 0, 10 ** 18):
                 raise ValueError()

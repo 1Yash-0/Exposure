@@ -44,8 +44,6 @@ def save():
     os.replace(temp, PATH)
 
 def ecosystem(value):
-    if value is None:
-        return 'plain'
     if not isinstance(value, str) or value not in ECOSYSTEMS:
         raise ValueError('ecosystem')
     return value

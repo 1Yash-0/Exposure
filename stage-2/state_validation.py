@@ -155,7 +155,7 @@ def validate_import_advisory(advisory_id, advisory):
         fields.add('ecosystem')
     if not valid_id(advisory_id) or not isinstance(advisory, dict) or set(advisory) != fields:
         raise ValueError('import advisory shape')
-    eco = ecosystem(advisory.get('ecosystem'))
+    eco = ecosystem(advisory.get('ecosystem', 'plain'))
     if advisory['advisory_id'] != advisory_id or not isinstance(advisory['package'], str):
         raise ValueError('import advisory id')
     if not NAME.fullmatch(advisory['package']):
@@ -196,8 +196,8 @@ def validate_import_exposures(data):
             raise ValueError('import exposure reference')
         if exposure['package'] != data['advisories'][advisory_id]['package']:
             raise ValueError('import exposure package')
-        eco = ecosystem(exposure.get('ecosystem'))
-        if eco != ecosystem(data['advisories'][advisory_id].get('ecosystem')):
+        eco = ecosystem(exposure.get('ecosystem', 'plain'))
+        if eco != ecosystem(data['advisories'][advisory_id].get('ecosystem', 'plain')):
             raise ValueError('import exposure ecosystem')
         version(exposure['version'], eco)
         if not integer(exposure['opened_day'], 0, 10 ** 18):
@@ -246,7 +246,7 @@ def validate_import_plans(data):
             used.add(pair)
             if not isinstance(pair[1], str) or not isinstance(upgrade['version'], str):
                 raise ValueError('import upgrade value')
-            eco = ecosystem(upgrade.get('ecosystem'))
+            eco = ecosystem(upgrade.get('ecosystem', 'plain'))
             if release_key(pair[1], upgrade['version'], eco) not in data['releases']:
                 raise ValueError('import upgrade release')
 
