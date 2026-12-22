@@ -1,9 +1,11 @@
 import re
+from functools import lru_cache
 
 ECOSYSTEMS = ("plain", "wren", "heron", "crane")
 NUMBER = r"(?:0|[1-9][0-9]{0,8})"
 
 
+@lru_cache(maxsize=50000)
 def parse(value, ecosystem):
     if not isinstance(value, str) or len(value) > 64:
         raise ValueError("version")
@@ -96,6 +98,7 @@ def _char_order(char):
     return (ord(char), "")
 
 
+@lru_cache(maxsize=50000)
 def compare_key(value, ecosystem):
     parsed = parse(value, ecosystem)
     if ecosystem == "wren":

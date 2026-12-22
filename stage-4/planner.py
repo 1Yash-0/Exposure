@@ -322,7 +322,14 @@ def has_pair_conflict(upgrades):
 def enforce_requirements(upgrades, slots):
     """Complete a dependency-safe bundle or discard its incompatible upgrade."""
     kept = list(upgrades)
+    seen_plans = set()
     while True:
+        signature = tuple(sorted((item['deployment_id'], package_key(
+            item['package'], item.get('ecosystem', 'plain')), item['version'])
+            for item in kept))
+        if signature in seen_plans:
+            return []
+        seen_plans.add(signature)
         bad = None
         by_deployment = {}
         for upgrade in kept:

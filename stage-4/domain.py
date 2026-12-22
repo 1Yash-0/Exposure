@@ -3,6 +3,7 @@ import gzip
 import os
 import re
 import threading
+from functools import lru_cache
 from versioning import ECOSYSTEMS, compare_key
 PORT = os.environ.get('PORT', '8000')
 PATH = os.environ.get('DATA_PATH') or os.path.join(os.path.dirname(__file__), 'state-' + PORT + '.json.gz')
@@ -160,11 +161,17 @@ def validate_reset(body):
         raise ValueError('deployment ids')
 
 def ranges_match(v, ranges, eco='plain'):
+    bounds = tuple((item['introduced'], item['fixed']) for item in ranges)
+    return _ranges_match_cached(v, bounds, eco)
+
+
+@lru_cache(maxsize=50000)
+def _ranges_match_cached(v, bounds, eco):
     current = version(v, eco)
-    for item in ranges:
-        if item['introduced'] is not None and current < version(item['introduced'], eco):
+    for introduced, fixed in bounds:
+        if introduced is not None and current < version(introduced, eco):
             continue
-        if item['fixed'] is not None and current >= version(item['fixed'], eco):
+        if fixed is not None and current >= version(fixed, eco):
             continue
         return True
     return False
