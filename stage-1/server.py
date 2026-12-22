@@ -193,7 +193,10 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.fail(404, "not_found")
             return
-        if caller[0] not in (role, "ops") and not (role == "read" and caller[0] == "team"):
+        permitted = caller[0] == role
+        if role == "read" and caller[0] in ("team", "ops"):
+            permitted = True
+        if not permitted:
             self.fail(403, "forbidden")
             return
         try:
