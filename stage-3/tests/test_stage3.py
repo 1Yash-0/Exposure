@@ -116,7 +116,7 @@ class HistoryTests(unittest.TestCase):
         advisory("A2", "extra", day=5)
         scan([{"package": "libz", "version": "1.0.0"}, {"package": "extra", "version": "1.0.0"}],
              day=5, key="more")
-        page = call("GET", "/exposures?as_of=1&limit=1&deployment_id=d1&ecosystem=plain",
+        page = call("GET", "/exposures?as_of=5&limit=1&deployment_id=d1&ecosystem=plain",
                     token="ops")[1]
         self.assertEqual(len(page["exposures"]), 1)
         self.assertTrue(page["has_more"])
@@ -147,11 +147,14 @@ class Stage3PlanningAndImportTests(unittest.TestCase):
         self.assertEqual(call("GET", "/summary?as_of=5", token="ops")[0], 200)
 
     def test_multi_package_upgrade_requires_hold_after_upgrades_together(self):
-        for package, versions, keyprefix in [("libz", ["1.0.0", "1.1.0", "2.0.0"], "l"),
-                                              ("api", ["1.0.0", "2.0.0"], "a"),
-                                              ("worker", ["1.0.0", "2.0.0"], "w")]:
-            for index, version in enumerate(versions):
-                release(package, version, key=keyprefix + str(index))
+        for index, version in enumerate(["1.0.0", "1.1.0", "2.0.0"]):
+            release("libz", version, key="l" + str(index))
+        old_requirement = [{"package": "libz", "range": {"introduced": None,
+                                                              "fixed": "1.1.0"}}]
+        for package, prefix in [("api", "a"), ("worker", "w")]:
+            for index, version in enumerate(["1.0.0", "2.0.0"]):
+                call("POST", "/releases", {"package": package, "version": version, "day": 0,
+                     "requires": old_requirement}, "feed", prefix + str(index))
         call("POST", "/releases", {"package": "api", "version": "3.0.0", "day": 1,
              "requires": [{"package": "libz", "range": {"introduced": "1.1.0", "fixed": None}}]},
              "feed", "api3")
