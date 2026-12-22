@@ -1,3 +1,5 @@
+from functools import lru_cache
+
 from domain import (
     STATE, find_release, package_key, package_releases, release_key, ranges_match, version,
 )
@@ -102,6 +104,7 @@ def choose_options(candidates, selected_pairs, used_slots, slots, policy):
     return options
 
 
+@lru_cache(maxsize=50000)
 def preserves_requirements(deployment_id, changed_key, target_version):
     """An isolated upgrade cannot strand a currently installed dependent."""
     packages = STATE['scans'].get(deployment_id, {}).get('packages', {})
@@ -142,6 +145,8 @@ def apply_option(candidates, chosen, selected_pairs):
 
 
 def upgrade_plan(day, slots, policy):
+    preserves_requirements.cache_clear()
+    find_compatible_dependent_upgrade.cache_clear()
     candidates = collect_candidates(day)
     if policy == 'baseline':
         selected = enforce_requirements(baseline_plan(candidates, slots), slots)
@@ -367,6 +372,7 @@ def enforce_requirements(upgrades, slots):
         kept.remove(bad)
 
 
+@lru_cache(maxsize=50000)
 def find_compatible_dependent_upgrade(deployment_id, dependent_key, current_version,
                                       required_key, required_version):
     eco, package = dependent_key.split('|', 1)
