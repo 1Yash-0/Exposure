@@ -251,8 +251,9 @@ class Handler(OperationMixin, BaseHTTPRequestHandler):
         advance_day = body.get('day') if isinstance(body, dict) else None
         previous_snapshot = None
         if integer(advance_day, 0, 10 ** 18) and advance_day > current_highest:
-            previous_snapshot = {field: deepcopy(value) for field, value in STATE.items()
-                                 if field != 'history'}
+            history_fields = ('deployments', 'scans', 'advisories', 'exposures')
+            previous_snapshot = {field: deepcopy(STATE[field]) for field in history_fields}
+            previous_snapshot['highest'] = current_highest
         if historical is not None:
             if len(historical) != 1 or not historical[0].isascii() or not historical[0].isdecimal() or \
                     (len(historical[0]) > 1 and historical[0].startswith('0')):
@@ -264,10 +265,12 @@ class Handler(OperationMixin, BaseHTTPRequestHandler):
                 return
             candidates = [entry for entry in STATE.get('history', []) if entry['day'] <= as_of]
             if as_of < current_highest and candidates:
-                original_state = deepcopy(STATE)
-                restored = deepcopy(candidates[-1]['state'])
-                STATE.clear()
-                STATE.update(restored)
+                history_fields = ('deployments', 'scans', 'advisories', 'exposures')
+                original_state = {field: STATE[field] for field in history_fields}
+                original_state['highest'] = STATE['highest']
+                restored = candidates[-1]['state']
+                for field in history_fields:
+                    STATE[field] = deepcopy(restored[field])
                 STATE['highest'] = as_of
         try:
             status, response = self.operation(path, query, caller, body)
@@ -278,8 +281,8 @@ class Handler(OperationMixin, BaseHTTPRequestHandler):
                                                 'message': 'validation failed'}}
         finally:
             if original_state is not None:
-                STATE.clear()
-                STATE.update(original_state)
+                for field, value in original_state.items():
+                    STATE[field] = value
         if status in (200, 201) and isinstance(body,
             dict) and ('day' in body) and integer(body['day'], 0, 10 ** 18):
             if previous_snapshot is not None:

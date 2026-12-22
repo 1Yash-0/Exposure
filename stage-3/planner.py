@@ -1,7 +1,6 @@
 from domain import (
     STATE, find_release, package_key, package_releases, release_key, ranges_match, version,
 )
-from collections import deque
 
 
 def frozen(deployment_id, day):
@@ -205,12 +204,10 @@ def minimum_bundle(deployment_id, root_key, root_version, existing, slots):
         item['package'], item.get('ecosystem', 'plain'))) for item in existing}
     yanked = set(STATE.get('yanks', []))
     visited = set()
-    pending = deque([assignment])
-    while pending:
-        selected = pending.popleft()
+    def search(selected):
         signature = tuple(sorted(selected.items()))
         if signature in visited:
-            continue
+            return None
         visited.add(signature)
         packages = dict(installed)
         packages.update(selected)
@@ -219,7 +216,7 @@ def minimum_bundle(deployment_id, root_key, root_version, existing, slots):
                   'version': value} for key, value in selected.items() if key not in base]
         proposed = existing + extra
         if plan_slot_count(proposed) > slots:
-            continue
+            return None
         problem = None
         moved = set(selected)
         for source_key, source_version in sorted(packages.items()):
@@ -271,11 +268,17 @@ def minimum_bundle(deployment_id, root_key, root_version, existing, slots):
                             for bounds in constraints):
                         continue
                 alternatives.append((source_key, target))
+        eco_for_key = lambda key: key.split('|', 1)[0]
+        alternatives.sort(key=lambda item: (item[0], version(item[1], eco_for_key(item[0]))))
         for key, target in alternatives:
             next_selected = dict(selected)
             next_selected[key] = target
-            pending.append(next_selected)
-    return None
+            found = search(next_selected)
+            if found is not None:
+                return found
+        return None
+
+    return search(assignment)
 
 
 def has_pair_conflict(upgrades):
