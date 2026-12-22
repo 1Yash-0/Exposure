@@ -59,7 +59,7 @@ def complete_closures(upgrades, day, slots, candidates):
                        if version(target, eco) > version(current, eco)]
             targets.sort(key=lambda item: version(item, eco))
             for target in targets:
-                bundle = minimum_bundle(did, pkey, target, result, slots)
+                bundle = minimum_bundle(did, pkey, target, result, slots, day)
                 if not bundle:
                     continue
                 proposed = result + bundle
@@ -75,7 +75,7 @@ def complete_closures(upgrades, day, slots, candidates):
     return result
 
 
-def minimum_bundle(deployment_id, root_key, root_version, existing, slots):
+def minimum_bundle(deployment_id, root_key, root_version, existing, slots, day):
     installed = STATE['scans'].get(deployment_id, {}).get('packages', {})
     base = {package_key(item['package'], item.get('ecosystem', 'plain')): item['version']
             for item in existing if item['deployment_id'] == deployment_id}
@@ -86,12 +86,12 @@ def minimum_bundle(deployment_id, root_key, root_version, existing, slots):
     fixed_pairs = {(item['deployment_id'], package_key(
         item['package'], item.get('ecosystem', 'plain'))) for item in existing}
     yanked = set(STATE.get('yanks', []))
-    context = (deployment_id, existing, slots, installed, base, fixed_pairs, yanked)
+    context = (deployment_id, existing, slots, installed, base, fixed_pairs, yanked, day)
     return _search_bundle(assignment, context, set())
 
 
 def _search_bundle(selected, context, visited):
-    deployment_id, existing, slots, installed, base, fixed_pairs, yanked = context
+    deployment_id, existing, slots, installed, base, fixed_pairs, yanked, day = context
     signature = tuple(sorted(selected.items()))
     if signature in visited:
         return None
@@ -107,7 +107,7 @@ def _search_bundle(selected, context, visited):
     if not problems:
         return extra
     choices = [(_bundle_options(problem, selected, packages, installed,
-                                deployment_id, fixed_pairs, yanked), problem)
+                                deployment_id, fixed_pairs, yanked, day), problem)
                for problem in problems]
     options, _problem = min(choices, key=lambda choice: len(choice[0]))
     for key, target in options:
@@ -139,16 +139,17 @@ def _bundle_problems(packages, moved):
 
 
 def _bundle_options(problem, selected, packages, installed, deployment_id,
-                    fixed_pairs, yanked):
+                    fixed_pairs, yanked, day):
     source_key, source_version, required_key, bounds = problem
     dependency_options = []
     dependent_options = []
     if required_key in installed and required_key not in selected:
         eco = required_key.split('|', 1)[0]
         current = installed[required_key]
-        dependency_options = [(required_key, target) for target, _ in
+        dependency_options = [(required_key, target) for target, record in
                               package_releases(required_key, eco)
                               if version(target, eco) > version(current, eco)
+                              and record['day'] <= day
                               and ranges_match(target, [bounds], eco)
                               and release_key(required_key.split('|', 1)[1], target, eco)
                               not in yanked and (deployment_id, required_key) not in fixed_pairs]
@@ -156,6 +157,8 @@ def _bundle_options(problem, selected, packages, installed, deployment_id,
         eco = source_key.split('|', 1)[0]
         for target, record in package_releases(source_key, eco):
             if version(target, eco) <= version(source_version, eco):
+                continue
+            if record['day'] > day:
                 continue
             if release_key(source_key.split('|', 1)[1], target, eco) in yanked:
                 continue
@@ -180,7 +183,7 @@ def has_pair_conflict(upgrades):
     return False
 
 
-def enforce_requirements(upgrades, slots):
+def enforce_requirements(upgrades, slots, day):
     """Complete a dependency-safe bundle or discard its incompatible upgrade."""
     kept = list(upgrades)
     seen_plans = set()
@@ -210,7 +213,7 @@ def enforce_requirements(upgrades, slots):
                     if required_version is None or not ranges_match(
                             required_version, [requirement['range']], eco):
                         dependent = find_compatible_dependent_upgrade(
-                            did, source_key, source_version, required_key, required_version) \
+                            did, source_key, source_version, required_key, required_version, day) \
                             if required_version is not None else None
                         if dependent is not None and not any(
                                 item['deployment_id'] == did and package_key(
@@ -242,12 +245,14 @@ def enforce_requirements(upgrades, slots):
 
 @lru_cache(maxsize=50000)
 def find_compatible_dependent_upgrade(deployment_id, dependent_key, current_version,
-                                      required_key, required_version):
+                                      required_key, required_version, day):
     eco, package = dependent_key.split('|', 1)
     current_order = version(current_version, eco)
     candidates = []
     for target, record in package_releases(dependent_key, eco):
         if version(target, eco) <= current_order:
+            continue
+        if record['day'] > day:
             continue
         if not isinstance(record, dict):
             continue

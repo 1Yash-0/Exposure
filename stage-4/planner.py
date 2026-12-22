@@ -11,9 +11,10 @@ from domain import (
 )
 
 
-def released_fixes(current, ranges, releases, eco, package):
+def released_fixes(current, ranges, releases, eco, package, day):
     yanked = set(STATE.get('yanks', []))
     return [target for target in releases
+            if STATE['releases'][release_key(package, target, eco)]['day'] <= day
             if version(target, eco) > version(current, eco)
             and not ranges_match(target, ranges, eco)
             and release_key(package, target, eco) not in yanked]
@@ -21,7 +22,9 @@ def released_fixes(current, ranges, releases, eco, package):
 
 def collect_candidates(day):
     releases_by_package = {}
-    for key in STATE['releases']:
+    for key, release in STATE['releases'].items():
+        if release['day'] > day:
+            continue
         pkey, target = key.rsplit('@', 1)
         releases_by_package.setdefault(pkey, []).append(target)
     candidates = {}
@@ -42,7 +45,7 @@ def collect_candidates(day):
             continue
         advisory = STATE['advisories'][raw['advisory_id']]
         fixes = released_fixes(current, advisory['ranges'],
-                               releases_by_package.get(pkey, []), eco, package)
+                               releases_by_package.get(pkey, []), eco, package, day)
         if fixes:
             item = (raw, advisory, exposure_weight(raw, advisory, deployment, day), fixes)
             candidates.setdefault((did, pkey), []).append(item)
@@ -59,7 +62,7 @@ def option_score(candidates, did, pkey, target, shared_scores):
     return risk, count
 
 
-def choose_options(candidates, selected_pairs, used_slots, slots, policy):
+def choose_options(candidates, selected_pairs, used_slots, slots, policy, day):
     options = []
     shared_scores = {}
     for (_did, pkey), entries in candidates.items():
@@ -76,7 +79,7 @@ def choose_options(candidates, selected_pairs, used_slots, slots, policy):
         releases = sorted({target for _, _, _, fixes in entries for target in fixes},
                           key=lambda item: version(item, eco))
         for target in releases:
-            if not preserves_requirements(did, pkey, target):
+            if not preserves_requirements(did, pkey, target, day):
                 continue
             slot = (did, pkey) if eco == 'plain' else (pkey, target)
             cost = 0 if slot in used_slots else 1
@@ -89,7 +92,7 @@ def choose_options(candidates, selected_pairs, used_slots, slots, policy):
 
 
 @lru_cache(maxsize=50000)
-def preserves_requirements(deployment_id, changed_key, target_version):
+def preserves_requirements(deployment_id, changed_key, target_version, day):
     """An isolated upgrade cannot strand a currently installed dependent."""
     packages = STATE['scans'].get(deployment_id, {}).get('packages', {})
     for source_key, source_version in packages.items():
@@ -105,7 +108,7 @@ def preserves_requirements(deployment_id, changed_key, target_version):
                     target_version, [requirement['range']], eco):
                 if find_compatible_dependent_upgrade(
                         deployment_id, source_key, source_version, changed_key,
-                        target_version) is None:
+                        target_version, day) is None:
                     return False
     return True
 
@@ -133,29 +136,30 @@ def upgrade_plan(day, slots, policy):
     find_compatible_dependent_upgrade.cache_clear()
     candidates = collect_candidates(day)
     if policy == 'baseline':
-        selected = enforce_requirements(baseline_plan(candidates, slots), slots)
+        selected = enforce_requirements(baseline_plan(candidates, slots, day), slots, day)
         return complete_closures(selected, day, slots, candidates)
     chosen_upgrades = []
     selected_pairs = set()
     used_slots = set()
     while len(used_slots) < slots:
-        options = choose_options(candidates, selected_pairs, used_slots, slots, policy)
+        options = choose_options(candidates, selected_pairs, used_slots, slots, policy, day)
         if not options:
             break
         chosen = max(options, key=lambda option: option[0])
         slot, upgrades = apply_option(candidates, chosen, selected_pairs)
         chosen_upgrades.extend(upgrades)
         used_slots.add(slot)
-    selected = enforce_requirements(chosen_upgrades, slots)
+    selected = enforce_requirements(chosen_upgrades, slots, day)
     return complete_closures(selected, day, slots, candidates)
 
 
-def baseline_plan(candidates, slots):
+def baseline_plan(candidates, slots, day):
     ranked = []
     for (did, pkey), entries in candidates.items():
         eco = pkey.split('|', 1)[0]
         for raw, _advisory, weight, fixes in entries:
-            safe_fixes = [target for target in fixes if preserves_requirements(did, pkey, target)]
+            safe_fixes = [target for target in fixes
+                          if preserves_requirements(did, pkey, target, day)]
             if not safe_fixes:
                 continue
             oldest = min(safe_fixes, key=lambda item: version(item, eco))
