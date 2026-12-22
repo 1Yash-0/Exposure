@@ -46,11 +46,11 @@ In stage 1 the Maker handed over a version that passed all 35 tests and the orga
 ```text
 10:26  Maker     BUILT    ad691ea   35/35 tests pass, sample check passes
 10:29  Auditor   BLOCKED  ad691ea   an invalid data import was accepted
-11:52  Maker     commit   554d68e   validates imports
+11:52  Maker     commit   554d68e   refuses garbage records in an import
 12:18  stage 1 closed
 ```
 
-The Maker cannot edit the tests, and the Auditor judges one exact commit. The full conversation is in `room-1.json`.
+The fix is not complete: garbage records are refused now, but the Auditor's own file, with every section empty, is still accepted. The Maker is not allowed to edit the tests, and the Auditor judges one exact commit. The full conversation is in `room-1.json`.
 
 ## How the run went
 
@@ -63,7 +63,7 @@ stage 4  ███████████████████████�
 
 All four folders claim their stage in the organizers' checker, run in isolated mode on a fresh clone.
 
-**What is still open:** stage 3 plans too slowly for a full simulated quarter. Stage 4 ended without the Auditor's PASS, and its plans still break in simulated quarters. [FACTORY.md](FACTORY.md#limits) has the details.
+**What is still open:** stage 3 broke in every simulated quarter the Auditor played on its final version, mostly because planning is too slow. Stage 4 ended without the Auditor's PASS, and its plans still break in simulated quarters. [FACTORY.md](FACTORY.md#limits) has the details.
 
 ## Try it
 

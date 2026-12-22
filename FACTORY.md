@@ -41,7 +41,7 @@ There are at most four repair rounds. At the limit the Auditor may pass a stage 
 - `quality_check.py` rejects packed or minified source, very long functions and very long files.
 - The driver runs the sample check again itself before it starts the next stage.
 
-A bad result it caught: in stage 1, all 35 tests and the sample check passed on `ad691ea`. The Auditor's own script then showed that a malformed data import was accepted, and that the improved strategy could not be compared with the reference. It sent the stage back. `554d68e` fixed both, and the strategy scored 24.5 of 100 on three quarters the Maker had not reported using (0 is the reference).
+A bad result it caught: in stage 1, all 35 tests and the sample check passed on `ad691ea`. The Auditor's own script then showed that a malformed data import was accepted, and that the improved strategy could not be compared with the reference. It sent the stage back. `554d68e` made the comparison possible and refuses imports with garbage records. The Auditor's exact file, with every section empty, is still accepted, and nobody caught that during the run. The strategy scored 24.5 of 100 on three quarters the Maker had not reported using (0 is the reference).
 
 ## What failed in practice
 
