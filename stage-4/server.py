@@ -273,7 +273,7 @@ class Handler(OperationMixin, BaseHTTPRequestHandler):
                 return None
             candidates = [entry for entry in STATE.get('history', []) if entry['day'] <= as_of]
             if as_of < current_highest and candidates:
-                history_fields = ('deployments', 'scans', 'exposures')
+                history_fields = ('deployments', 'scans')
                 original_state = {field: STATE[field] for field in history_fields}
                 original_state['highest'] = STATE['highest']
                 restored = candidates[-1]['state']

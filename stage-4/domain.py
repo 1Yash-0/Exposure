@@ -219,6 +219,15 @@ def refresh_exposures(day, deployment_ids=None, advisory_ids=None, packages=None
 def exposure_view(record):
     advisory = STATE['advisories'][record['advisory_id']]
     read_day = STATE.get('view_day', STATE['highest'])
+    packages = STATE['scans'].get(record['deployment_id'], {}).get('packages', {})
+    scan_history = STATE.get('scan_history', {}).get(record['deployment_id'], [])
+    prior_scans = [scan for scan in scan_history if scan['day'] <= read_day]
+    if prior_scans:
+        latest_scan = max(enumerate(prior_scans),
+                          key=lambda pair: (pair[1]['day'], pair[0]))[1]
+        packages = latest_scan['packages']
+    package_id = package_key(record['package'], record.get('ecosystem', 'plain'))
+    exposure_version = packages.get(package_id, record['version'])
     accepted = [item['until'] for item in STATE.get('acceptances', [])
                 if item['deployment_id'] == record['deployment_id'] and
                 item['advisory_id'] == record['advisory_id'] and
@@ -236,14 +245,14 @@ def exposure_view(record):
         'advisory_id': record['advisory_id'],
         'package': record['package'],
         'ecosystem': record.get('ecosystem', 'plain'),
-        'version': record['version'],
+        'version': exposure_version,
         'opened_day': record['opened_day'],
         'fix_by': fix_by,
         'exploited': advisory['exploited_day'] is not None and advisory['exploited_day'] <= read_day,
         'overdue': read_day > fix_by and accepted_until is None,
         'accepted_until': accepted_until,
         'via': top_level_via(record['deployment_id'], record['package'],
-                             record.get('ecosystem', 'plain')),
+                             record.get('ecosystem', 'plain'), packages),
     }
 
 

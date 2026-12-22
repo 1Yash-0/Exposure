@@ -52,8 +52,12 @@ class QueryOperationMixin:
             if after and (after.count('/') != 1 or not all((valid_id(x) for x in after.split('/')))):
                 raise ValueError()
             values = []
+            read_day = STATE['highest']
             for exposure in STATE['exposures'].values():
-                if exposure.get('closed_day') is not None:
+                if exposure['opened_day'] > read_day:
+                    continue
+                closed_day = exposure.get('closed_day')
+                if closed_day is not None and closed_day <= read_day:
                     continue
                 advisory = STATE['advisories'][exposure['advisory_id']]
                 withdrawn_day = advisory.get('withdrawn_day')
@@ -79,10 +83,12 @@ class QueryOperationMixin:
         if path == '/summary':
             if set(query) - {'as_of', 'known'} or any(len(v) != 1 for v in query.values()):
                 raise ValueError()
+            read_day = int(query['as_of'][0]) if 'as_of' in query else STATE['highest']
             values = [exposure_view(x) for x in STATE['exposures'].values()
-                      if x.get('closed_day') is None and
+                      if x['opened_day'] <= read_day and
+                      (x.get('closed_day') is None or x['closed_day'] > read_day) and
                       not (STATE['advisories'][x['advisory_id']].get('withdrawn_day') is not None
-                           and STATE['advisories'][x['advisory_id']]['withdrawn_day'] <= STATE['highest'])]
+                           and STATE['advisories'][x['advisory_id']]['withdrawn_day'] <= read_day)]
             as_of = int(query['as_of'][0]) if 'as_of' in query else STATE['highest']
             risk = 0
             for x in values:
