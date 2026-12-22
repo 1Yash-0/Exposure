@@ -220,11 +220,13 @@ def _search_bundle(selected, context, visited):
              for key, value in selected.items() if key not in base]
     if plan_slot_count(existing + extra) > slots:
         return None
-    problem = _first_bundle_problem(packages, set(selected))
-    if problem is None:
+    problems = _bundle_problems(packages, set(selected))
+    if not problems:
         return extra
-    options = _bundle_options(problem, selected, packages, installed,
-                              deployment_id, fixed_pairs, yanked)
+    choices = [(_bundle_options(problem, selected, packages, installed,
+                                deployment_id, fixed_pairs, yanked), problem)
+               for problem in problems]
+    options, _problem = min(choices, key=lambda choice: len(choice[0]))
     for key, target in options:
         next_selected = dict(selected)
         next_selected[key] = target
@@ -234,7 +236,8 @@ def _search_bundle(selected, context, visited):
     return None
 
 
-def _first_bundle_problem(packages, moved):
+def _bundle_problems(packages, moved):
+    problems = []
     for source_key, source_version in sorted(packages.items()):
         eco = source_key.split('|', 1)[0]
         record = find_release(source_key, source_version, eco)
@@ -247,8 +250,9 @@ def _first_bundle_problem(packages, moved):
             required_version = packages.get(required_key)
             if required_version is None or not ranges_match(
                     required_version, [requirement['range']], eco):
-                return source_key, source_version, required_key, requirement['range']
-    return None
+                problems.append((source_key, source_version, required_key,
+                                 requirement['range']))
+    return problems
 
 
 def _bundle_options(problem, selected, packages, installed, deployment_id,
