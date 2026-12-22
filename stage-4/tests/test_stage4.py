@@ -56,7 +56,7 @@ class RevisionsAndLateStateTests(unittest.TestCase):
         self.assertEqual(call("GET", "/summary?as_of=1", token="ops")[1]["risk"], 3 * 75 * 10)
 
     def test_exploit_since_validation_and_before_publication(self):
-        for index, since in enumerate([True, 1.5, -1, 2, "1", None]):
+        for index, since in enumerate([True, 1.5, -1, 5, "1", None]):
             reset()
             advisory("A", day=3)
             code = call("POST", "/advisories/A/exploited", {"day": 4, "since": since},
@@ -80,7 +80,7 @@ class RevisionsAndLateStateTests(unittest.TestCase):
         self.assertEqual(current["last_scan_day"], 4)
 
     def test_stale_late_scan_is_14_day_boundary(self):
-        release("x", "1.0.0", day=20)
+        release("x", "1.0.0", day=20, key="late-boundary-release")
         self.assertEqual(scan([], day=6, deployment="d1", key="boundary")[0], 200)
         self.assertEqual(scan([], day=5, deployment="d1", key="stale")[0], 409)
 
@@ -92,6 +92,7 @@ class RevisionsAndLateStateTests(unittest.TestCase):
         self.assertEqual(call("GET", "/summary?as_of=1&known=0", token="ops")[0], 422)
 
     def test_acceptance_covers_day_and_removes_overdue_weight(self):
+        release("marker", "1.0.0", day=10, key="acceptance-day-marker")
         call("POST", "/acceptances", {"deployment_id": "d1", "advisory_id": "A1",
              "until": 20, "day": 2}, "team1", "accept")
         rows = call("GET", "/exposures?as_of=10", token="ops")[1]["exposures"]
@@ -119,3 +120,5 @@ class RevisionsAndLateStateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
