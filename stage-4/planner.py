@@ -9,10 +9,20 @@ def frozen(deployment_id, day):
 
 
 def exposure_weight(raw, advisory, deployment, day):
+    if acceptance_until(raw['deployment_id'], raw['advisory_id'], day) is not None:
+        return 0
     exploited = advisory['exploited_day'] is not None and advisory['exploited_day'] <= day
     overdue = day > raw['fix_by']
     multiplier = (10 if exploited else 1) * (5 if overdue else 1)
     return deployment['criticality'] * advisory['severity'] * multiplier
+
+
+def acceptance_until(deployment_id, advisory_id, day):
+    accepted = [item['until'] for item in STATE.get('acceptances', [])
+                if item['deployment_id'] == deployment_id and
+                item['advisory_id'] == advisory_id and
+                item['from'] <= day <= item['until']]
+    return max(accepted) if accepted else None
 
 
 def released_fixes(current, ranges, releases, eco, package):
@@ -31,6 +41,8 @@ def collect_candidates(day):
     candidates = {}
     for raw in STATE['exposures'].values():
         if raw.get('closed_day') is not None:
+            continue
+        if acceptance_until(raw['deployment_id'], raw['advisory_id'], day) is not None:
             continue
         did = raw['deployment_id']
         eco = raw.get('ecosystem', 'plain')
@@ -51,22 +63,26 @@ def collect_candidates(day):
     return candidates
 
 
-def option_score(candidates, did, pkey, target):
+def option_score(candidates, did, pkey, target, shared_scores):
     selected = [entry for entry in candidates[(did, pkey)] if target in entry[3]]
     risk = sum(entry[2] for entry in selected)
     count = len(selected)
     eco = pkey.split('|', 1)[0]
     if eco != 'plain':
-        for (other_did, other_key), entries in candidates.items():
-            if other_key == pkey and other_did != did:
-                matching = [entry for entry in entries if target in entry[3]]
-                risk += sum(entry[2] for entry in matching)
-                count += len(matching)
+        risk, count = shared_scores.get((pkey, target), (risk, count))
     return risk, count
 
 
 def choose_options(candidates, selected_pairs, used_slots, slots, policy):
     options = []
+    shared_scores = {}
+    for (_did, pkey), entries in candidates.items():
+        if pkey.split('|', 1)[0] == 'plain':
+            continue
+        for _raw, _advisory, risk, fixes in entries:
+            for target in set(fixes):
+                previous = shared_scores.get((pkey, target), (0, 0))
+                shared_scores[(pkey, target)] = (previous[0] + risk, previous[1] + 1)
     for (did, pkey), entries in candidates.items():
         if (did, pkey) in selected_pairs:
             continue
@@ -80,7 +96,7 @@ def choose_options(candidates, selected_pairs, used_slots, slots, policy):
             cost = 0 if slot in used_slots else 1
             if len(used_slots) + cost > slots:
                 continue
-            risk, count = option_score(candidates, did, pkey, target)
+            risk, count = option_score(candidates, did, pkey, target, shared_scores)
             primary = count if policy == 'coverage' else risk
             options.append(((primary, risk, count), did, pkey, target, slot))
     return options
@@ -152,6 +168,7 @@ def complete_closures(upgrades, day, slots):
         exposures = [raw for raw in STATE['exposures'].values()
                      if raw.get('closed_day') is None and
                      day % 7 in STATE['deployments'][raw['deployment_id']]['windows'] and
+                     acceptance_until(raw['deployment_id'], raw['advisory_id'], day) is None and
                      not frozen(raw['deployment_id'], day)]
         exposures.sort(key=lambda raw: (
             -exposure_weight(raw, STATE['advisories'][raw['advisory_id']],

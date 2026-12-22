@@ -163,10 +163,13 @@ class Handler(OperationMixin, BaseHTTPRequestHandler):
                 raise KeyError()
 
     def known_path(self, path):
-        return path in ('/releases', '/advisories', '/tokens', '/plans', '/summary',
+        fixed = path in ('/releases', '/advisories', '/tokens', '/plans', '/summary',
             '/exposures', '/yanks', '/freezes', '/dashboard', '/static/app.css',
-            '/static/app.js', '/acceptances') or bool(re.fullmatch('/advisories/[^/]+(?:/exploited|/amendments|/withdrawal)?',
-                path)) or bool(re.fullmatch('/deployments/[^/]+(?:/scans|/changes)?', path))
+            '/static/app.js', '/acceptances')
+        advisory_path = re.fullmatch(
+            '/advisories/[^/]+(?:/exploited|/amendments|/withdrawal)?', path)
+        deployment_path = re.fullmatch('/deployments/[^/]+(?:/scans|/changes)?', path)
+        return fixed or bool(advisory_path) or bool(deployment_path)
 
     def dispatch(self):
         try:
@@ -237,7 +240,10 @@ class Handler(OperationMixin, BaseHTTPRequestHandler):
                 self.send(prior['status'], prior['response'])
                 return None
         allowed_late_scan = path.startswith('/deployments/') and path.endswith('/scans')
-        too_stale = isinstance(body, dict) and 'day' in body and integer(body['day'], 0, 10 ** 18) and (body['day'] < STATE['highest'] - 14 if allowed_late_scan else body['day'] < STATE['highest'])
+        body_day = body.get('day') if isinstance(body, dict) else None
+        valid_body_day = integer(body_day, 0, 10 ** 18)
+        stale_boundary = STATE['highest'] - 14 if allowed_late_scan else STATE['highest']
+        too_stale = valid_body_day and body_day < stale_boundary
         if too_stale:
             status, response = (409, {'error': {'code': 'stale_time', 'message': 'stale time'}})
             if key is not None:
@@ -276,7 +282,12 @@ class Handler(OperationMixin, BaseHTTPRequestHandler):
                 STATE['highest'] = as_of
         known = query.get('known')
         if known is not None:
-            if historical is None or len(known) != 1 or not known[0].isascii() or not known[0].isdecimal() or (len(known[0]) > 1 and known[0].startswith('0')) or int(known[0]) < int(historical[0]) or int(known[0]) > current_highest:
+            valid_number = len(known) == 1 and known[0].isascii() and known[0].isdecimal()
+            canonical = valid_number and not (
+                len(known[0]) > 1 and known[0].startswith('0'))
+            in_bounds = canonical and int(known[0]) >= int(historical[0]) and \
+                int(known[0]) <= current_highest
+            if historical is None or not in_bounds:
                 if original_state is not None:
                     for field, value in original_state.items():
                         STATE[field] = value

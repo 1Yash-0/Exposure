@@ -292,11 +292,26 @@ def deployment_view(did):
     elif history:
         scan = None
     packages = scan['packages'] if scan else {}
+    changes = STATE.get('changes', {}).get(did, [])
+    criticality = item['criticality']
+    windows = item['windows']
+    for change in reversed(changes):
+        if change['day'] > read_day:
+            continue
+        if 'criticality' in change:
+            criticality = change['criticality']
+            break
+    for change in reversed(changes):
+        if change['day'] > read_day:
+            continue
+        if 'windows' in change:
+            windows = change['windows']
+            break
     return {
         'deployment_id': did,
         'team_id': item['team_id'],
-        'criticality': next((x.get('criticality', item['criticality']) for x in reversed(STATE.get('changes', {}).get(did, [])) if x['day'] <= read_day and 'criticality' in x), item['criticality']),
-        'windows': next((x.get('windows', item['windows']) for x in reversed(STATE.get('changes', {}).get(did, [])) if x['day'] <= read_day and 'windows' in x), item['windows']),
+        'criticality': criticality,
+        'windows': windows,
         'packages': [{'ecosystem': key.split('|', 1)[0], 'package': key.split('|', 1)[1],
                       'version': packages[key]} for key in sorted(packages)],
         'last_scan_day': scan['day'] if scan else None,
