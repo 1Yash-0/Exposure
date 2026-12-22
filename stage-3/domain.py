@@ -196,6 +196,7 @@ def top_level_via(deployment_id, target_package, target_eco, packages=None):
     packages = packages if packages is not None else STATE['scans'].get(
         deployment_id, {}).get('packages', {})
     parents = {key: [] for key in packages}
+    children = {key: [] for key in packages}
     for source_key, source_version in packages.items():
         eco, source_package = source_key.split('|', 1)
         release_id = next((key for key in STATE['releases'] if key.startswith(
@@ -209,6 +210,7 @@ def top_level_via(deployment_id, target_package, target_eco, packages=None):
             target = package_key(requirement['package'], eco)
             if target in packages:
                 parents[target].append(source_key)
+                children[source_key].append(target)
     top = [key for key in packages if not parents[key]]
     wanted = package_key(target_package, target_eco)
     found = []
@@ -223,7 +225,7 @@ def top_level_via(deployment_id, target_package, target_eco, packages=None):
             if current in seen:
                 continue
             seen.add(current)
-            stack.extend(parents.get(current, []))
+            stack.extend(children.get(current, []))
     return sorted(set(found))
 
 def deployment_view(did):
