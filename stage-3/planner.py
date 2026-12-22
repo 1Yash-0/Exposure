@@ -1,6 +1,7 @@
 from domain import (
     STATE, find_release, package_key, package_releases, release_key, ranges_match, version,
 )
+from collections import deque
 
 
 def frozen(deployment_id, day):
@@ -176,7 +177,7 @@ def complete_closures(upgrades, day, slots):
                        set(STATE.get('yanks', []))]
             targets.sort(key=lambda item: version(item, eco))
             for target in targets:
-                bundle = minimum_bundle(did, pkey, target)
+                bundle = minimum_bundle(did, pkey, target, result, slots)
                 if not bundle:
                     continue
                 proposed = result + bundle
@@ -192,23 +193,35 @@ def complete_closures(upgrades, day, slots):
     return result
 
 
-def minimum_bundle(deployment_id, root_key, root_version):
+def minimum_bundle(deployment_id, root_key, root_version, existing, slots):
     installed = STATE['scans'].get(deployment_id, {}).get('packages', {})
-    assignment = {root_key: root_version}
+    base = {package_key(item['package'], item.get('ecosystem', 'plain')): item['version']
+            for item in existing if item['deployment_id'] == deployment_id}
+    if root_key in base or root_key not in installed:
+        return None
+    assignment = dict(base)
+    assignment[root_key] = root_version
+    fixed_pairs = {(item['deployment_id'], package_key(
+        item['package'], item.get('ecosystem', 'plain'))) for item in existing}
+    yanked = set(STATE.get('yanks', []))
     visited = set()
-    best = None
-
-    def search(selected):
-        nonlocal best
-        if best is not None and len(selected) >= len(best):
-            return
+    pending = deque([assignment])
+    while pending:
+        selected = pending.popleft()
         signature = tuple(sorted(selected.items()))
         if signature in visited:
-            return
+            continue
         visited.add(signature)
         packages = dict(installed)
         packages.update(selected)
+        extra = [{'deployment_id': deployment_id,
+                  'ecosystem': key.split('|', 1)[0], 'package': key.split('|', 1)[1],
+                  'version': value} for key, value in selected.items() if key not in base]
+        proposed = existing + extra
+        if plan_slot_count(proposed) > slots:
+            continue
         problem = None
+        moved = set(selected)
         for source_key, source_version in sorted(packages.items()):
             eco = source_key.split('|', 1)[0]
             record = find_release(source_key, source_version, eco)
@@ -216,7 +229,7 @@ def minimum_bundle(deployment_id, root_key, root_version):
                 continue
             for requirement in record.get('requires', []):
                 required_key = package_key(requirement['package'], eco)
-                if source_key not in selected and required_key not in selected:
+                if source_key not in moved and required_key not in moved:
                     continue
                 required_version = packages.get(required_key)
                 if required_version is None or not ranges_match(
@@ -227,41 +240,33 @@ def minimum_bundle(deployment_id, root_key, root_version):
             if problem is not None:
                 break
         if problem is None:
-            best = dict(selected)
-            return
+            return extra
         source_key, source_version, required_key, bounds, required_version = problem
         alternatives = []
-        if source_key not in selected:
-            alternatives.extend(candidate_versions(source_key, source_version, eco=None))
-        if required_key in installed and required_key not in selected and required_key != root_key:
+        if required_key in installed and required_key not in selected:
             required_eco = required_key.split('|', 1)[0]
             current_required = installed[required_key]
-            alternatives.extend((required_key, candidate) for candidate, _record in
+            alternatives.extend((required_key, target) for target, _record in
                                 package_releases(required_key, required_eco)
-                                if version(candidate, required_eco) >
+                                if version(target, required_eco) >
                                 version(current_required, required_eco) and
-                                ranges_match(candidate, [bounds], required_eco) and
-                                release_key(required_key.split('|', 1)[1], candidate,
-                                            required_eco) not in set(STATE.get('yanks', [])))
-        for key, candidate in alternatives:
+                                ranges_match(target, [bounds], required_eco) and
+                                release_key(required_key.split('|', 1)[1], target,
+                                            required_eco) not in yanked and
+                                (deployment_id, required_key) not in fixed_pairs)
+        if source_key not in selected and (deployment_id, source_key) not in fixed_pairs:
+            source_eco = source_key.split('|', 1)[0]
+            alternatives.extend((source_key, target) for target, _record in
+                                package_releases(source_key, source_eco)
+                                if version(target, source_eco) >
+                                version(source_version, source_eco) and
+                                release_key(source_key.split('|', 1)[1], target,
+                                            source_eco) not in yanked)
+        for key, target in alternatives:
             next_selected = dict(selected)
-            next_selected[key] = candidate
-            search(next_selected)
-
-    search(assignment)
-    if best is None:
-        return None
-    return [{'deployment_id': deployment_id, 'ecosystem': key.split('|', 1)[0],
-             'package': key.split('|', 1)[1], 'version': value}
-            for key, value in sorted(best.items())]
-
-
-def candidate_versions(pkey, current, eco=None):
-    eco = pkey.split('|', 1)[0]
-    return [(pkey, target) for target, _record in package_releases(pkey, eco)
-            if version(target, eco) > version(current, eco) and
-            release_key(pkey.split('|', 1)[1], target, eco) not in
-            set(STATE.get('yanks', []))]
+            next_selected[key] = target
+            pending.append(next_selected)
+    return None
 
 
 def has_pair_conflict(upgrades):
